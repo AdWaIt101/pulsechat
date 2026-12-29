@@ -15,8 +15,36 @@ import {
   serverTimestamp,
   deleteField,
 } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, storage } from './firebase';
+import { db } from './firebase';
+
+// Compress any image/blob to a lightweight Base64 data URL (works without Firebase Storage)
+const fileToCompressedDataUrl = (fileOrBlob, maxWidth = 800, quality = 0.7) =>
+  new Promise((resolve, reject) => {
+    if (!fileOrBlob.type?.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(fileOrBlob);
+      return;
+    }
+
+    const img = new Image();
+    const url = URL.createObjectURL(fileOrBlob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxWidth / img.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
 
 export const getDirectChatId = (uid1, uid2) => [uid1, uid2].sort().join('_');
 
@@ -28,9 +56,7 @@ export const findUserByPhone = async (phoneNumber) => {
 };
 
 export const uploadAvatar = async (uid, file) => {
-  const storageRef = ref(storage, `avatars/${uid}_${Date.now()}_${file.name}`);
-  await uploadBytes(storageRef, file);
-  return getDownloadURL(storageRef);
+  return fileToCompressedDataUrl(file, 256, 0.75);
 };
 
 export const updateUserProfile = async (uid, updates) => {
@@ -184,7 +210,9 @@ export const pinMessage = async (chatId, msg, senderName) => {
   await updateDoc(doc(db, 'chats', chatId), {
     pinnedMessage: {
       id: msg.id,
-      text: msg.text || (msg.type === 'image' ? '📷 Photo' : msg.type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note'),
+      text:
+        msg.text ||
+        (msg.type === 'image' ? '📷 Photo' : msg.type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note'),
       senderName,
     },
   });
@@ -203,10 +231,8 @@ export const toggleReaction = async (chatId, messageId, uid, emoji, currentEmoji
   });
 };
 
-export const uploadChatMedia = async (chatId, fileOrBlob, fileName) => {
-  const storageRef = ref(storage, `chats/${chatId}/${Date.now()}_${fileName}`);
-  await uploadBytes(storageRef, fileOrBlob);
-  return getDownloadURL(storageRef);
+export const uploadChatMedia = async (chatId, fileOrBlob) => {
+  return fileToCompressedDataUrl(fileOrBlob, 800, 0.7);
 };
 
 export const sendPoll = async (chatId, senderId, question, options) => {
