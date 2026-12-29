@@ -6,6 +6,7 @@ import {
   Users,
   LogOut,
   Palette,
+  Paintbrush,
   X,
   Loader2,
   MessageSquare,
@@ -26,6 +27,7 @@ export default function Sidebar({
   onSelectChat,
   theme,
   onCycleTheme,
+  onOpenHomeBg,
 }) {
   const { user, profile, logout } = useAuth();
   const [search, setSearch] = useState('');
@@ -219,6 +221,15 @@ export default function Sidebar({
           >
             <Palette className="w-4 h-4" />
           </button>
+          {onOpenHomeBg && (
+            <button
+              onClick={onOpenHomeBg}
+              title="Home Screen Background"
+              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
+            >
+              <Paintbrush className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={logout}
             title="Sign Out"

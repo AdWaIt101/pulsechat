@@ -87,6 +87,7 @@ export const getOrCreateDirectChat = async (currentUserProfile, targetUserProfil
       },
       typing: {},
       pinnedMessage: null,
+      wallpaper: null,
       lastMessage: '',
       updatedAt: serverTimestamp(),
     });
@@ -116,6 +117,7 @@ export const createGroupChat = async (currentUserProfile, groupName, memberProfi
     participantDetails,
     typing: {},
     pinnedMessage: null,
+    wallpaper: null,
     lastMessage: `${currentUserProfile.name} created the group`,
     updatedAt: serverTimestamp(),
   });
@@ -292,5 +294,15 @@ export const subscribeToMoments = (callback) => {
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((m) => !m.createdAt?.toMillis || m.createdAt.toMillis() >= cutoff);
     callback(moments);
+  });
+};
+
+export const compressWallpaper = async (file) => {
+  return fileToCompressedDataUrl(file, 1080, 0.65);
+};
+
+export const updateChatWallpaper = async (chatId, wallpaper) => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    wallpaper: wallpaper || null,
   });
 };
