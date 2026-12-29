@@ -7,6 +7,7 @@ import {
   setDoc,
   updateDoc,
   addDoc,
+  deleteDoc,
   query,
   where,
   orderBy,
@@ -57,7 +58,6 @@ export const getOrCreateDirectChat = async (currentUserProfile, targetUserProfil
   return chatId;
 };
 
-// Create a Group Chat with multiple members
 export const createGroupChat = async (currentUserProfile, groupName, memberProfiles) => {
   const allMembers = [currentUserProfile, ...memberProfiles];
   const participants = allMembers.map((m) => m.uid);
@@ -104,21 +104,18 @@ export const subscribeToUserChats = (uid, callback) => {
   });
 };
 
-// Listen to a single chat document (for live typing indicators)
 export const subscribeToChatDoc = (chatId, callback) => {
   return onSnapshot(doc(db, 'chats', chatId), (snap) => {
     if (snap.exists()) callback({ id: snap.id, ...snap.data() });
   });
 };
 
-// Listen to another user's online / lastSeen status
 export const subscribeToUserPresence = (uid, callback) => {
   return onSnapshot(doc(db, 'users', uid), (snap) => {
     if (snap.exists()) callback(snap.data());
   });
 };
 
-// Update typing indicator
 export const setTypingStatus = async (chatId, uid, isTyping) => {
   const chatRef = doc(db, 'chats', chatId);
   await updateDoc(chatRef, {
@@ -138,7 +135,6 @@ export const subscribeToMessages = (chatId, callback) => {
   });
 };
 
-// Send message with optional replyTo quote
 export const sendMessage = async (
   chatId,
   senderId,
@@ -167,7 +163,6 @@ export const sendMessage = async (
   );
 };
 
-// Toggle an emoji reaction on a message
 export const toggleReaction = async (chatId, messageId, uid, emoji, currentEmoji) => {
   const msgRef = doc(db, 'chats', chatId, 'messages', messageId);
   await updateDoc(msgRef, {
@@ -180,7 +175,7 @@ export const uploadChatMedia = async (chatId, fileOrBlob, fileName) => {
   await uploadBytes(storageRef, fileOrBlob);
   return getDownloadURL(storageRef);
 };
-// Send a live poll message
+
 export const sendPoll = async (chatId, senderId, question, options) => {
   const messagesRef = collection(db, 'chats', chatId, 'messages');
 
@@ -190,7 +185,7 @@ export const sendPoll = async (chatId, senderId, question, options) => {
     poll: {
       question: question.trim(),
       options: options.map((text, index) => ({ id: index, text: text.trim() })),
-      votes: {}, // { [uid]: optionIndex }
+      votes: {},
     },
     reactions: {},
     status: 'sent',
@@ -207,10 +202,35 @@ export const sendPoll = async (chatId, senderId, question, options) => {
   );
 };
 
-// Cast or change a vote on a poll
 export const votePoll = async (chatId, messageId, uid, optionIndex) => {
   const msgRef = doc(db, 'chats', chatId, 'messages', messageId);
   await updateDoc(msgRef, {
     [`poll.votes.${uid}`]: optionIndex,
+  });
+};
+
+export const deleteMessage = async (chatId, messageId) => {
+  await deleteDoc(doc(db, 'chats', chatId, 'messages', messageId));
+};
+
+export const postMoment = async (profile, { text = '', mediaUrl = '', bgGradient = '' }) => {
+  await addDoc(collection(db, 'moments'), {
+    uid: profile.uid,
+    authorName: profile.name || 'PulseChat User',
+    text: text.trim(),
+    mediaUrl,
+    bgGradient,
+    createdAt: serverTimestamp(),
+  });
+};
+
+export const subscribeToMoments = (callback) => {
+  const q = query(collection(db, 'moments'), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const moments = snapshot.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((m) => !m.createdAt?.toMillis || m.createdAt.toMillis() >= cutoff);
+    callback(moments);
   });
 };

@@ -14,6 +14,9 @@ import {
   Reply,
   X,
   Users,
+  BarChart2,
+  Trash2,
+  Smile,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -24,9 +27,33 @@ import {
   sendMessage,
   toggleReaction,
   uploadChatMedia,
+  sendPoll,
+  votePoll,
+  deleteMessage,
 } from '../../services/chatService';
+import PollModal from './PollModal';
 
 const QUICK_REACTIONS = ['❤️', '😂', '👍', '🔥', '😮'];
+const COMPOSER_EMOJIS = ['😀', '😂', '❤️', '🔥', '👍', '🎉', '😮', '😢', '🙏', '✨', '🚀', '💯'];
+
+const playPopSound = () => {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(780, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  } catch {
+    // Ignore if browser blocks autoplay before user interaction
+  }
+};
 
 export default function ChatWindow({ activeChat, onBack, theme }) {
   const { user } = useAuth();
@@ -37,22 +64,27 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
   const [replyTo, setReplyTo] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [previewImage, setPreviewImage] = useState(null);
+  const [showEmojis, setShowEmojis] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const typingTimeoutRef = useRef(null);
+  const prevMsgCountRef = useRef(0);
 
   const isGroup = activeChat?.type === 'group';
   const otherUid = !isGroup
     ? activeChat?.participants?.find((uid) => uid !== user?.uid)
     : null;
 
-  // Subscribe to messages & live chat doc (for typing indicators)
   useEffect(() => {
     if (!activeChat?.id) return;
     setReplyTo(null);
+    prevMsgCountRef.current = 0;
     const unsubMsgs = subscribeToMessages(activeChat.id, setMessages);
     const unsubChat = subscribeToChatDoc(activeChat.id, setLiveChat);
     return () => {
@@ -62,7 +94,6 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
     };
   }, [activeChat?.id, user?.uid]);
 
-  // Subscribe to peer's online / lastSeen status (for 1-on-1 chats)
   useEffect(() => {
     if (!otherUid) {
       setPeerPresence(null);
@@ -74,6 +105,24 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  useEffect(() => {
+    if (messages.length > prevMsgCountRef.current && prevMsgCountRef.current > 0) {
+      const latest = messages[messages.length - 1];
+      if (latest.senderId !== user?.uid) {
+        playPopSound();
+        if (document.hidden) setUnreadCount((c) => c + 1);
+      }
+    }
+    prevMsgCountRef.current = messages.length;
+  }, [messages, user?.uid]);
+
+  useEffect(() => {
+    document.title = unreadCount > 0 ? `(${unreadCount}) PulseChat` : 'PulseChat — Real-Time Messaging';
+    const onFocus = () => setUnreadCount(0);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [unreadCount]);
 
   if (!activeChat) {
     return (
@@ -96,7 +145,6 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
     ? chatData.participantDetails?.[otherUid] || { name: 'PulseChat User', phoneNumber: '' }
     : { name: chatData.groupName || 'Group Chat', phoneNumber: `${chatData.participants?.length || 0} members` };
 
-  // Check who else is currently typing
   const typingUids = Object.entries(chatData.typing || {})
     .filter(([uid, isTyping]) => isTyping && uid !== user?.uid)
     .map(([uid]) => uid);
@@ -141,6 +189,7 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
     const quote = replyTo;
     setText('');
     setReplyTo(null);
+    setShowEmojis(false);
     clearTimeout(typingTimeoutRef.current);
     setTypingStatus(activeChat.id, user.uid, false);
 
@@ -261,7 +310,7 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
       </header>
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 chat-bg-pattern">
         {messages.map((msg) => {
           const isMe = msg.senderId === user?.uid;
           const senderName = chatData.participantDetails?.[msg.senderId]?.name || 'User';
@@ -271,9 +320,9 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
           return (
             <div
               key={msg.id}
-              className={`group flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
+              className={`group flex flex-col animate-msg-in ${isMe ? 'items-end' : 'items-start'}`}
             >
-              {/* Hover Action Bar (Reply + Quick Reactions) */}
+              {/* Hover Action Bar */}
               <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 mb-1 bg-slate-900/90 border border-white/10 rounded-full px-2 py-0.5 shadow-lg">
                 {QUICK_REACTIONS.map((emoji) => (
                   <button
@@ -299,6 +348,15 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
                 >
                   <Reply className="w-3.5 h-3.5" />
                 </button>
+                {isMe && (
+                  <button
+                    onClick={() => deleteMessage(activeChat.id, msg.id)}
+                    title="Delete message"
+                    className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
               {/* Message Bubble */}
@@ -324,13 +382,45 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
                   <img
                     src={msg.mediaUrl}
                     alt="Shared media"
-                    className="rounded-xl max-h-64 object-cover mb-1.5"
+                    onClick={() => setPreviewImage(msg.mediaUrl)}
+                    className="rounded-xl max-h-64 object-cover mb-1.5 cursor-zoom-in"
                   />
                 )}
 
                 {msg.type === 'audio' && msg.mediaUrl && (
                   <audio controls src={msg.mediaUrl} className="max-w-full h-9 my-1" />
                 )}
+
+                {msg.type === 'poll' && msg.poll && (() => {
+                  const votes = msg.poll.votes || {};
+                  const totalVotes = Object.keys(votes).length;
+                  const myVote = votes[user?.uid];
+                  return (
+                    <div className="min-w-[220px] space-y-2 my-1">
+                      <p className="font-semibold text-sm">📊 {msg.poll.question}</p>
+                      {msg.poll.options.map((opt) => {
+                        const count = Object.values(votes).filter((v) => v === opt.id).length;
+                        const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                        const selected = myVote === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            onClick={() => votePoll(activeChat.id, msg.id, user.uid, opt.id)}
+                            className={`w-full text-left p-2 rounded-xl border transition cursor-pointer relative overflow-hidden ${
+                              selected ? 'border-white bg-black/30' : 'border-white/20 bg-black/15 hover:bg-black/25'
+                            }`}
+                          >
+                            <div className="absolute inset-y-0 left-0 bg-white/15" style={{ width: `${pct}%` }} />
+                            <div className="relative flex justify-between text-xs font-medium">
+                              <span>{opt.text}</span>
+                              <span>{pct}% ({count})</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {msg.text && <p className="text-sm whitespace-pre-wrap break-words">{msg.text}</p>}
 
@@ -356,6 +446,17 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
             </div>
           );
         })}
+
+        {typingUids.length > 0 && (
+          <div className="flex items-start animate-msg-in">
+            <div className="bg-slate-800/80 border border-white/10 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-1.5 shadow-md">
+              <span className="w-2 h-2 rounded-full bg-slate-400 typing-dot" style={{ animationDelay: '0ms' }} />
+              <span className="w-2 h-2 rounded-full bg-slate-400 typing-dot" style={{ animationDelay: '150ms' }} />
+              <span className="w-2 h-2 rounded-full bg-slate-400 typing-dot" style={{ animationDelay: '300ms' }} />
+            </div>
+          </div>
+        )}
+
         <div ref={bottomRef} />
       </div>
 
@@ -370,6 +471,21 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
             <button onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-white">
               <X className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {showEmojis && (
+          <div className="max-w-4xl mx-auto mb-2 p-2 rounded-2xl bg-slate-800/95 border border-white/10 flex flex-wrap gap-1.5 shadow-xl animate-modal-in">
+            {COMPOSER_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => setText((prev) => prev + emoji)}
+                className="text-lg p-1.5 rounded-xl hover:bg-white/10 transition hover:scale-110 cursor-pointer"
+              >
+                {emoji}
+              </button>
+            ))}
           </div>
         )}
 
@@ -390,6 +506,26 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
             className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-50"
           >
             {uploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ImageIcon className="w-5 h-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPollModal(true)}
+            title="Create Poll"
+            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+          >
+            <BarChart2 className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowEmojis((s) => !s)}
+            title="Insert Emoji"
+            className={`p-2.5 rounded-xl transition cursor-pointer ${
+              showEmojis ? 'bg-white/15 text-white' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
+            }`}
+          >
+            <Smile className="w-5 h-5" />
           </button>
 
           <button
@@ -418,12 +554,33 @@ export default function ChatWindow({ activeChat, onBack, theme }) {
           <button
             type="submit"
             disabled={!text.trim() || recording}
-            className={`p-2.5 rounded-xl bg-gradient-to-r ${theme.gradient} text-white transition cursor-pointer disabled:opacity-40`}
+            className={`p-2.5 rounded-xl bg-gradient-to-r ${theme.gradient} text-white transition-all duration-150 hover:scale-105 active:scale-90 cursor-pointer disabled:opacity-40`}
           >
             <Send className="w-5 h-5" />
           </button>
         </form>
       </div>
+
+      {showPollModal && (
+        <PollModal
+          onClose={() => setShowPollModal(false)}
+          onCreatePoll={(q, opts) => sendPoll(activeChat.id, user.uid, q, opts)}
+          theme={theme}
+        />
+      )}
+
+      {previewImage && (
+        <div
+          onClick={() => setPreviewImage(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <img
+            src={previewImage}
+            alt="Full preview"
+            className="max-h-[90vh] max-w-[92vw] rounded-2xl shadow-2xl animate-modal-in"
+          />
+        </div>
+      )}
     </main>
   );
 }

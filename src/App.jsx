@@ -48,10 +48,14 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen bg-slate-950 text-slate-100 flex overflow-hidden relative">
-      {/* Dynamic Neon Background Glow */}
+      {/* Dynamic Floating Neon Orbs */}
       <div
-        className={`absolute top-0 right-1/4 w-96 h-96 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-500`}
+        className={`absolute -top-24 right-1/4 w-96 h-96 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float`}
       />
+      <div
+        className={`absolute -bottom-24 left-1/4 w-80 h-80 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float-delayed opacity-75`}
+      />
+     
 
       <div className="flex w-full h-full relative z-10">
         <Sidebar

@@ -25,7 +25,7 @@ export default function ProfileModal({ onClose, theme }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-slate-900 border border-white/15 rounded-3xl p-6 shadow-2xl">
+      <div className="w-full max-w-md bg-slate-900 border border-white/15 rounded-3xl p-6 shadow-2xl animate-modal-in">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
             <User className="w-5 h-5 text-indigo-400" />
@@ -78,5 +78,6 @@ export default function ProfileModal({ onClose, theme }) {
         </form>
       </div>
     </div>
-  );
+ 
+);
 }

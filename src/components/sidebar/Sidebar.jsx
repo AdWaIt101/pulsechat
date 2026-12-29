@@ -1,6 +1,5 @@
 // src/components/sidebar/Sidebar.jsx
 import { useState } from 'react';
-
 import {
   Search,
   UserPlus,
@@ -19,6 +18,8 @@ import {
   createGroupChat,
 } from '../../services/chatService';
 import ProfileModal from '../profile/ProfileModal';
+import MomentsBar from '../moments/MomentsBar';
+
 export default function Sidebar({
   chats,
   activeChat,
@@ -28,14 +29,13 @@ export default function Sidebar({
 }) {
   const { user, profile, logout } = useAuth();
   const [search, setSearch] = useState('');
-  const [panelMode, setPanelMode] = useState(null); // null | 'direct' | 'group'
+  const [panelMode, setPanelMode] = useState(null);
   const [showProfile, setShowProfile] = useState(false);
-  // Direct chat state
+
   const [lookupPhone, setLookupPhone] = useState('+91');
   const [lookupError, setLookupError] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
 
-  // Group chat state
   const [groupName, setGroupName] = useState('');
   const [groupPhone, setGroupPhone] = useState('+91');
   const [groupMembers, setGroupMembers] = useState([]);
@@ -161,7 +161,7 @@ export default function Sidebar({
         activeChat ? 'hidden md:flex' : 'flex'
       } w-full md:w-80 lg:w-96 flex-col bg-slate-900/60 backdrop-blur-xl border-r border-white/10 h-full`}
     >
-     {/* Top Profile Header */}
+      {/* Top Profile Header */}
       <div className="p-4 border-b border-white/10 flex items-center justify-between">
         <div
           onClick={() => setShowProfile(true)}
@@ -218,7 +218,8 @@ export default function Sidebar({
             <LogOut className="w-4 h-4" />
           </button>
         </div>
-      </div> 
+      </div>
+
       {/* Direct Chat Panel */}
       {panelMode === 'direct' && (
         <form onSubmit={handleStartNewChat} className="p-3 bg-slate-800/70 border-b border-white/10 space-y-2">
@@ -316,6 +317,9 @@ export default function Sidebar({
         </form>
       )}
 
+      {/* Moments Strip */}
+      <MomentsBar theme={theme} />
+
       {/* Search Bar */}
       <div className="p-3">
         <div className="relative">
@@ -346,7 +350,7 @@ export default function Sidebar({
               <button
                 key={chat.id}
                 onClick={() => onSelectChat(chat)}
-                className={`w-full flex items-center gap-3 p-3 rounded-2xl text-left transition cursor-pointer ${
+                className={`w-full flex items-center gap-3 p-3 rounded-2xl text-left transition-all duration-200 hover:translate-x-1 cursor-pointer ${
                   isActive
                     ? 'bg-white/10 border border-white/15'
                     : 'hover:bg-white/5 border border-transparent'
@@ -373,7 +377,8 @@ export default function Sidebar({
           })
         )}
       </div>
-    {showProfile && <ProfileModal onClose={() => setShowProfile(false)} theme={theme} />}
+
+      {showProfile && <ProfileModal onClose={() => setShowProfile(false)} theme={theme} />}
     </aside>
   );
 }
