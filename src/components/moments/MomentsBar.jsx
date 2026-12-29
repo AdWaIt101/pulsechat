@@ -57,39 +57,48 @@ export default function MomentsBar({ theme }) {
   };
 
   return (
-    <>
-      {/* Horizontal Moments Strip */}
-      <div className="px-3 pt-3 pb-2 border-b border-white/10">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Moments
-          </span>
-          <span className="text-[10px] text-slate-500">24h</span>
+    <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      {/* Add Moment Card */}
+      <button
+        onClick={() => setShowCreate(true)}
+        className="w-full flex items-center gap-3 p-3 rounded-2xl bg-slate-800/60 hover:bg-slate-800 border border-dashed border-white/20 hover:border-white/40 transition cursor-pointer text-left"
+      >
+        <div
+          className={`w-11 h-11 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center text-white shrink-0`}
+        >
+          <Plus className="w-5 h-5" />
         </div>
+        <div>
+          <p className="font-semibold text-sm text-white">Share a Moment</p>
+          <p className="text-xs text-slate-400">Disappears after 24 hours</p>
+        </div>
+      </button>
 
-        <div className="flex items-center gap-3 overflow-x-auto pb-1">
-          {/* Add Moment Button */}
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
-          >
-            <div className="w-12 h-12 rounded-full border-2 border-dashed border-white/25 group-hover:border-white/60 flex items-center justify-center bg-slate-800/60 transition">
-              <Plus className="w-5 h-5 text-slate-300 group-hover:text-white" />
-            </div>
-            <span className="text-[11px] text-slate-400 truncate max-w-[52px]">Add</span>
-          </button>
+      {/* Active Moments List */}
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+          Recent Moments ({moments.length})
+        </p>
 
-          {/* Active Moments */}
-          {moments.map((m) => (
+        {moments.length === 0 ? (
+          <div className="text-center py-10 px-4 text-slate-500">
+            <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-40" />
+            <p className="text-sm">No active moments</p>
+            <p className="text-xs mt-1">Be the first to share a 24h update.</p>
+          </div>
+        ) : (
+          moments.map((m) => (
             <button
               key={m.id}
               onClick={() => setActiveMoment(m)}
-              className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer"
+              className="w-full flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/5 border border-transparent hover:border-white/10 transition-all duration-200 hover:translate-x-1 cursor-pointer text-left"
             >
-              <div className={`p-[2px] rounded-full bg-gradient-to-tr ${theme.gradient}`}>
+              <div className={`p-[2px] rounded-full bg-gradient-to-tr ${theme.gradient} shrink-0`}>
                 <div className="w-11 h-11 rounded-full bg-slate-900 flex items-center justify-center overflow-hidden border-2 border-slate-900">
                   {m.mediaUrl ? (
                     <img src={m.mediaUrl} alt={m.authorName} className="w-full h-full object-cover" />
+                  ) : m.authorAvatar ? (
+                    <img src={m.authorAvatar} alt={m.authorName} className="w-full h-full object-cover" />
                   ) : (
                     <span className="text-xs font-bold text-white">
                       {m.authorName?.[0]?.toUpperCase() || 'M'}
@@ -97,12 +106,22 @@ export default function MomentsBar({ theme }) {
                   )}
                 </div>
               </div>
-              <span className="text-[11px] text-slate-300 truncate max-w-[56px]">
-                {m.uid === profile?.uid ? 'You' : m.authorName}
-              </span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-sm truncate">
+                    {m.uid === profile?.uid ? 'You' : m.authorName}
+                  </span>
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    {formatTime(m.createdAt)}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 truncate mt-0.5">
+                  {m.text || '📷 Photo Moment'}
+                </p>
+              </div>
             </button>
-          ))}
-        </div>
+          ))
+        )}
       </div>
 
       {/* Create Moment Modal */}
@@ -192,7 +211,6 @@ export default function MomentsBar({ theme }) {
               activeMoment.bgGradient || theme.gradient
             }`}
           >
-            {/* Header */}
             <div className="p-4 bg-gradient-to-b from-black/60 to-transparent flex items-center justify-between z-10">
               <div>
                 <p className="font-semibold text-sm text-white">{activeMoment.authorName}</p>
@@ -206,7 +224,6 @@ export default function MomentsBar({ theme }) {
               </button>
             </div>
 
-            {/* Content */}
             {activeMoment.mediaUrl && (
               <img
                 src={activeMoment.mediaUrl}
@@ -225,6 +242,6 @@ export default function MomentsBar({ theme }) {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

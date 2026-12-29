@@ -84,13 +84,17 @@ export default function App() {
       style={getWallpaperStyle(homeBg)}
       className="h-screen w-screen bg-slate-950 text-slate-100 flex overflow-hidden relative"
     >
-      {/* Dynamic Floating Neon Orbs */}
-      <div
-        className={`absolute -top-24 right-1/4 w-96 h-96 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float`}
-      />
-      <div
-        className={`absolute -bottom-24 left-1/4 w-80 h-80 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float-delayed opacity-75`}
-      />
+      {/* Dynamic Floating Neon Orbs (only shown on default background) */}
+      {!homeBg && (
+        <>
+          <div
+            className={`absolute -top-24 right-1/4 w-96 h-96 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float`}
+          />
+          <div
+            className={`absolute -bottom-24 left-1/4 w-80 h-80 ${theme.glow} rounded-full blur-3xl pointer-events-none transition-colors duration-700 animate-float-delayed opacity-75`}
+          />
+        </>
+      )}
 
       <div className="relative z-10 flex w-full h-full">
         <Sidebar

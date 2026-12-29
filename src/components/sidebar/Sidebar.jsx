@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageSquare,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -30,6 +31,7 @@ export default function Sidebar({
   onOpenHomeBg,
 }) {
   const { user, profile, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'moments'
   const [search, setSearch] = useState('');
   const [panelMode, setPanelMode] = useState(null);
   const [showProfile, setShowProfile] = useState(false);
@@ -65,7 +67,11 @@ export default function Sidebar({
     };
   };
 
-  const filteredChats = chats.filter((chat) => {
+  const tabChats = chats.filter((chat) =>
+    activeTab === 'groups' ? chat.type === 'group' : chat.type !== 'group'
+  );
+
+  const filteredChats = tabChats.filter((chat) => {
     const meta = getChatMeta(chat);
     const q = search.toLowerCase();
     return (
@@ -91,6 +97,7 @@ export default function Sidebar({
         return;
       }
       const chatId = await getOrCreateDirectChat(profile, targetUser);
+      setActiveTab('chats');
       onSelectChat({
         id: chatId,
         type: 'direct',
@@ -144,6 +151,7 @@ export default function Sidebar({
     setLookupLoading(true);
     try {
       const newGroup = await createGroupChat(profile, groupName, groupMembers);
+      setActiveTab('groups');
       onSelectChat(newGroup);
       setPanelMode(null);
       setGroupName('');
@@ -238,6 +246,31 @@ export default function Sidebar({
             <LogOut className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      {/* 3-Tab Navigation Bar: Chats | Groups | Moments */}
+      <div className="p-2 border-b border-white/10 grid grid-cols-3 gap-1 bg-slate-950/30">
+        {[
+          { id: 'chats', label: 'Chats', icon: MessageSquare },
+          { id: 'groups', label: 'Groups', icon: Users },
+          { id: 'moments', label: 'Moments', icon: Sparkles },
+        ].map(({ id, label, icon: Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                isActive
+                  ? `bg-gradient-to-r ${theme.gradient} text-white shadow`
+                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Direct Chat Panel */}
@@ -337,72 +370,91 @@ export default function Sidebar({
         </form>
       )}
 
-      {/* Moments Strip */}
-      <MomentsBar theme={theme} />
-
-      {/* Search Bar */}
-      <div className="p-3">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search chats..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-800/60 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm placeholder:text-slate-500 focus:outline-none focus:border-white/25"
-          />
-        </div>
-      </div>
-
-      {/* Chat List */}
-      <div className="flex-1 overflow-y-auto px-2 space-y-1">
-        {filteredChats.length === 0 ? (
-          <div className="text-center py-12 px-4 text-slate-500">
-            <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p className="text-sm">No conversations yet</p>
-            <p className="text-xs mt-1">Click + to message a number or create a group.</p>
+      {/* Tab Content */}
+      {activeTab === 'moments' ? (
+        <MomentsBar theme={theme} />
+      ) : (
+        <>
+          {/* Search Bar */}
+          <div className="p-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder={activeTab === 'groups' ? 'Search groups...' : 'Search chats...'}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full bg-slate-800/60 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm placeholder:text-slate-500 focus:outline-none focus:border-white/25"
+              />
+            </div>
           </div>
-        ) : (
-          filteredChats.map((chat) => {
-            const meta = getChatMeta(chat);
-            const isActive = activeChat?.id === chat.id;
-            return (
-              <button
-                key={chat.id}
-                onClick={() => onSelectChat(chat)}
-                className={`w-full flex items-center gap-3 p-3 rounded-2xl text-left transition-all duration-200 hover:translate-x-1 cursor-pointer ${
-                  isActive
-                    ? 'bg-white/10 border border-white/15'
-                    : 'hover:bg-white/5 border border-transparent'
-                }`}
-              >
-                <div
-                  className={`w-11 h-11 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0 overflow-hidden`}
-                >
-                  {meta.isGroup ? (
-                    <Users className="w-5 h-5" />
-                  ) : meta.avatar ? (
-                    <img src={meta.avatar} alt={meta.name} className="w-full h-full object-cover" />
-                  ) : (
-                    meta.name?.[0]?.toUpperCase() || '?'
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-sm truncate">{meta.name}</span>
-                    <span className="text-[11px] text-slate-400 shrink-0">
-                      {formatTime(chat.updatedAt)}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {chat.lastMessage || meta.subtitle}
-                  </p>
-                </div>
-              </button>
-            );
-          })
-        )}
-      </div>
+
+          {/* Chat / Group List */}
+          <div className="flex-1 overflow-y-auto px-2 space-y-1">
+            {filteredChats.length === 0 ? (
+              <div className="text-center py-12 px-4 text-slate-500">
+                {activeTab === 'groups' ? (
+                  <>
+                    <Users className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                    <p className="text-sm">No groups yet</p>
+                    <button
+                      onClick={() => setPanelMode('group')}
+                      className="mt-3 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white cursor-pointer"
+                    >
+                      Create a Group
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                    <p className="text-sm">No direct chats yet</p>
+                    <p className="text-xs mt-1">Click the + icon above to message a number.</p>
+                  </>
+                )}
+              </div>
+            ) : (
+              filteredChats.map((chat) => {
+                const meta = getChatMeta(chat);
+                const isActive = activeChat?.id === chat.id;
+                return (
+                  <button
+                    key={chat.id}
+                    onClick={() => onSelectChat(chat)}
+                    className={`w-full flex items-center gap-3 p-3 rounded-2xl text-left transition-all duration-200 hover:translate-x-1 cursor-pointer ${
+                      isActive
+                        ? 'bg-white/10 border border-white/15'
+                        : 'hover:bg-white/5 border border-transparent'
+                    }`}
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0 overflow-hidden`}
+                    >
+                      {meta.isGroup ? (
+                        <Users className="w-5 h-5" />
+                      ) : meta.avatar ? (
+                        <img src={meta.avatar} alt={meta.name} className="w-full h-full object-cover" />
+                      ) : (
+                        meta.name?.[0]?.toUpperCase() || '?'
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-sm truncate">{meta.name}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {formatTime(chat.updatedAt)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 truncate mt-0.5">
+                        {chat.lastMessage || meta.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
 
       {showProfile && <ProfileModal onClose={() => setShowProfile(false)} theme={theme} />}
     </aside>
