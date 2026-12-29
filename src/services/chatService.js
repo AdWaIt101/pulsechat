@@ -27,6 +27,16 @@ export const findUserByPhone = async (phoneNumber) => {
   return snap.docs[0].data();
 };
 
+export const uploadAvatar = async (uid, file) => {
+  const storageRef = ref(storage, `avatars/${uid}_${Date.now()}_${file.name}`);
+  await uploadBytes(storageRef, file);
+  return getDownloadURL(storageRef);
+};
+
+export const updateUserProfile = async (uid, updates) => {
+  await setDoc(doc(db, 'users', uid), updates, { merge: true });
+};
+
 export const getOrCreateDirectChat = async (currentUserProfile, targetUserProfile) => {
   const chatId = getDirectChatId(currentUserProfile.uid, targetUserProfile.uid);
   const chatRef = doc(db, 'chats', chatId);
@@ -50,6 +60,7 @@ export const getOrCreateDirectChat = async (currentUserProfile, targetUserProfil
         },
       },
       typing: {},
+      pinnedMessage: null,
       lastMessage: '',
       updatedAt: serverTimestamp(),
     });
@@ -78,6 +89,7 @@ export const createGroupChat = async (currentUserProfile, groupName, memberProfi
     participants,
     participantDetails,
     typing: {},
+    pinnedMessage: null,
     lastMessage: `${currentUserProfile.name} created the group`,
     updatedAt: serverTimestamp(),
   });
@@ -138,7 +150,7 @@ export const subscribeToMessages = (chatId, callback) => {
 export const sendMessage = async (
   chatId,
   senderId,
-  { text = '', type = 'text', mediaUrl = '', replyTo = null }
+  { text = '', type = 'text', mediaUrl = '', replyTo = null, isGhost = false }
 ) => {
   const messagesRef = collection(db, 'chats', chatId, 'messages');
 
@@ -148,19 +160,40 @@ export const sendMessage = async (
     type,
     mediaUrl,
     replyTo,
+    isGhost,
     reactions: {},
     status: 'sent',
     createdAt: serverTimestamp(),
   });
 
+  const preview = isGhost
+    ? '👻 Ghost Message'
+    : text || (type === 'image' ? '📷 Photo' : type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note');
+
   await setDoc(
     doc(db, 'chats', chatId),
     {
-      lastMessage: text || (type === 'image' ? '📷 Photo' : '🎤 Voice Note'),
+      lastMessage: preview,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
   );
+};
+
+export const pinMessage = async (chatId, msg, senderName) => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    pinnedMessage: {
+      id: msg.id,
+      text: msg.text || (msg.type === 'image' ? '📷 Photo' : msg.type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note'),
+      senderName,
+    },
+  });
+};
+
+export const unpinMessage = async (chatId) => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    pinnedMessage: null,
+  });
 };
 
 export const toggleReaction = async (chatId, messageId, uid, emoji, currentEmoji) => {
@@ -217,6 +250,7 @@ export const postMoment = async (profile, { text = '', mediaUrl = '', bgGradient
   await addDoc(collection(db, 'moments'), {
     uid: profile.uid,
     authorName: profile.name || 'PulseChat User',
+    authorAvatar: profile.avatar || '',
     text: text.trim(),
     mediaUrl,
     bgGradient,

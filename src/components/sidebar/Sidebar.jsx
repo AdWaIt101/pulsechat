@@ -45,6 +45,7 @@ export default function Sidebar({
       return {
         name: chat.groupName || 'Unnamed Group',
         subtitle: `${chat.participants?.length || 0} members`,
+        avatar: '',
         isGroup: true,
       };
     }
@@ -52,10 +53,12 @@ export default function Sidebar({
     const other = chat.participantDetails?.[otherUid] || {
       name: 'Unknown User',
       phoneNumber: '',
+      avatar: '',
     };
     return {
       name: other.name,
       subtitle: other.phoneNumber,
+      avatar: other.avatar || '',
       isGroup: false,
     };
   };
@@ -168,13 +171,19 @@ export default function Sidebar({
           className="flex items-center gap-3 min-w-0 cursor-pointer hover:opacity-80"
         >
           <div
-            className={`w-10 h-10 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0`}
+            className={`w-10 h-10 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0 overflow-hidden`}
           >
-            {profile?.name?.[0]?.toUpperCase() || 'P'}
+            {profile?.avatar ? (
+              <img src={profile.avatar} alt={profile.name} className="w-full h-full object-cover" />
+            ) : (
+              profile?.name?.[0]?.toUpperCase() || 'P'
+            )}
           </div>
           <div className="min-w-0">
             <h2 className="font-semibold text-sm truncate">{profile?.name || 'PulseChat'}</h2>
-            <p className="text-xs text-slate-400 truncate">{profile?.phoneNumber}</p>
+            <p className="text-xs text-slate-400 truncate">
+              {profile?.vibe || profile?.phoneNumber}
+            </p>
           </div>
         </div>
 
@@ -357,9 +366,15 @@ export default function Sidebar({
                 }`}
               >
                 <div
-                  className={`w-11 h-11 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0`}
+                  className={`w-11 h-11 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white shrink-0 overflow-hidden`}
                 >
-                  {meta.isGroup ? <Users className="w-5 h-5" /> : meta.name?.[0]?.toUpperCase() || '?'}
+                  {meta.isGroup ? (
+                    <Users className="w-5 h-5" />
+                  ) : meta.avatar ? (
+                    <img src={meta.avatar} alt={meta.name} className="w-full h-full object-cover" />
+                  ) : (
+                    meta.name?.[0]?.toUpperCase() || '?'
+                  )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
