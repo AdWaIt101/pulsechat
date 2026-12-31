@@ -1,12 +1,17 @@
 // src/App.jsx
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import PhoneSignIn from './components/auth/PhoneSignIn';
 import Sidebar from './components/sidebar/Sidebar';
 import ChatWindow from './components/chat/ChatWindow';
-import WallpaperModal, { getWallpaperStyle } from './components/chat/WallpaperModal';
+import ErrorBoundary from './components/common/ErrorBoundary';
+import { getWallpaperStyle } from './components/chat/WallpaperModal';
 import { subscribeToUserChats } from './services/chatService';
+import { subscribeToIncomingCalls } from './services/callService';
+
+const WallpaperModal = lazy(() => import('./components/chat/WallpaperModal'));
+const CallModal = lazy(() => import('./components/chat/CallModal'));
 
 const THEMES = [
   {
@@ -31,11 +36,12 @@ const THEMES = [
   },
 ];
 
-export default function App() {
-  const { user, loading } = useAuth();
+function PulseChatApp() {
+  const { user, profile, loading } = useAuth();
   const [chats, setChats] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
   const [themeIndex, setThemeIndex] = useState(0);
+  const [callSession, setCallSession] = useState(null);
 
   const [showHomeBgModal, setShowHomeBgModal] = useState(false);
   const [homeBg, setHomeBg] = useState(() => {
@@ -52,10 +58,43 @@ export default function App() {
     if (!user?.uid) {
       setChats([]);
       setActiveChat(null);
+      setCallSession(null);
       return;
     }
     return subscribeToUserChats(user.uid, setChats);
   }, [user?.uid]);
+
+  // Listen for incoming WebRTC calls anywhere in the app
+  useEffect(() => {
+    if (!user?.uid) return;
+    return subscribeToIncomingCalls(user.uid, (incoming) => {
+      if (!incoming) return;
+      setCallSession((current) => {
+        if (current) return current; // Already on a call
+        return {
+          callId: incoming.id,
+          role: 'callee',
+          callType: incoming.type || 'audio',
+          peer: {
+            uid: incoming.callerId,
+            name: incoming.callerName || 'PulseChat User',
+            avatar: incoming.callerAvatar || '',
+          },
+        };
+      });
+    });
+  }, [user?.uid]);
+
+  const handleStartCall = (peer, callType = 'audio') => {
+    if (!peer?.uid || !user?.uid) return;
+    const callId = `${user.uid}_${peer.uid}_${Date.now()}`;
+    setCallSession({
+      callId,
+      role: 'caller',
+      callType,
+      peer,
+    });
+  };
 
   const handleSelectHomeBg = (wp) => {
     setHomeBg(wp);
@@ -84,7 +123,6 @@ export default function App() {
       style={getWallpaperStyle(homeBg)}
       className="h-screen w-screen bg-slate-950 text-slate-100 flex overflow-hidden relative"
     >
-      {/* Dynamic Floating Neon Orbs (only shown on default background) */}
       {!homeBg && (
         <>
           <div
@@ -110,18 +148,38 @@ export default function App() {
           onBack={() => setActiveChat(null)}
           theme={theme}
           onOpenHomeBg={() => setShowHomeBgModal(true)}
+          onStartCall={handleStartCall}
         />
       </div>
 
-      {showHomeBgModal && (
-        <WallpaperModal
-          title="Home Screen Background"
-          current={homeBg}
-          onSelect={handleSelectHomeBg}
-          onClose={() => setShowHomeBgModal(false)}
-          theme={theme}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showHomeBgModal && (
+          <WallpaperModal
+            title="Home Screen Background"
+            current={homeBg}
+            onSelect={handleSelectHomeBg}
+            onClose={() => setShowHomeBgModal(false)}
+            theme={theme}
+          />
+        )}
+
+        {callSession && (
+          <CallModal
+            callSession={callSession}
+            currentUser={profile || { uid: user.uid, name: 'PulseChat User', avatar: '' }}
+            onClose={() => setCallSession(null)}
+            theme={theme}
+          />
+        )}
+      </Suspense>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PulseChatApp />
+    </ErrorBoundary>
   );
 }

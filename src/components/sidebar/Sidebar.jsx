@@ -1,5 +1,5 @@
 // src/components/sidebar/Sidebar.jsx
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Search,
   UserPlus,
@@ -12,12 +12,15 @@ import {
   MessageSquare,
   Plus,
   Sparkles,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
-  findUserByPhone,
+  findUserByContact,
   getOrCreateDirectChat,
   createGroupChat,
+  subscribeToDirectoryUsers,
 } from '../../services/chatService';
 import ProfileModal from '../profile/ProfileModal';
 import MomentsBar from '../moments/MomentsBar';
@@ -31,18 +34,66 @@ export default function Sidebar({
   onOpenHomeBg,
 }) {
   const { user, profile, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState('chats'); // 'chats' | 'groups' | 'moments'
+  const [activeTab, setActiveTab] = useState('chats');
   const [search, setSearch] = useState('');
   const [panelMode, setPanelMode] = useState(null);
   const [showProfile, setShowProfile] = useState(false);
+  const [notifStatus, setNotifStatus] = useState(
+    typeof Notification !== 'undefined' ? Notification.permission : 'denied'
+  );
 
-  const [lookupPhone, setLookupPhone] = useState('+91');
+  const [lookupContact, setLookupContact] = useState('');
   const [lookupError, setLookupError] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
 
   const [groupName, setGroupName] = useState('');
-  const [groupPhone, setGroupPhone] = useState('+91');
+  const [groupContact, setGroupContact] = useState('');
   const [groupMembers, setGroupMembers] = useState([]);
+  const [directoryUsers, setDirectoryUsers] = useState([]);
+
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+    return subscribeToDirectoryUsers(user.uid, setDirectoryUsers);
+  }, [user?.uid]);
+
+  // Ctrl+K / Cmd+K shortcut to jump straight to chat search
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (activeTab === 'moments') setActiveTab('chats');
+        setTimeout(() => searchInputRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeTab]);
+
+  const handleToggleNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      alert('Desktop notifications are not supported in this browser.');
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      alert('Desktop notifications are already enabled!');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotifStatus(perm);
+  };
+
+  const isChatUnread = (chat) => {
+    if (!chat.lastSenderId || chat.lastSenderId === user?.uid) return false;
+    if (activeChat?.id === chat.id) return false;
+    const updatedMs = chat.updatedAt?.toMillis?.() || 0;
+    const lastReadMs = chat.lastReadAt?.[user?.uid]?.toMillis?.() || 0;
+    return updatedMs > lastReadMs;
+  };
+
+  const unreadDirectCount = chats.filter((c) => c.type !== 'group' && isChatUnread(c)).length;
+  const unreadGroupCount = chats.filter((c) => c.type === 'group' && isChatUnread(c)).length;
 
   const getChatMeta = (chat) => {
     if (chat.type === 'group') {
@@ -57,11 +108,12 @@ export default function Sidebar({
     const other = chat.participantDetails?.[otherUid] || {
       name: 'Unknown User',
       phoneNumber: '',
+      email: '',
       avatar: '',
     };
     return {
       name: other.name,
-      subtitle: other.phoneNumber,
+      subtitle: other.phoneNumber || other.email || 'PulseChat user',
       avatar: other.avatar || '',
       isGroup: false,
     };
@@ -80,35 +132,47 @@ export default function Sidebar({
     );
   });
 
+  const openDirectChatWith = async (targetUser) => {
+    const myProfile = profile || {
+      uid: user.uid,
+      name: user.displayName || 'PulseChat User',
+      phoneNumber: user.phoneNumber || '',
+      email: user.email || '',
+      avatar: user.photoURL || '',
+    };
+    const chatId = await getOrCreateDirectChat(myProfile, targetUser);
+    setActiveTab('chats');
+    onSelectChat({
+      id: chatId,
+      type: 'direct',
+      participants: [myProfile.uid, targetUser.uid],
+      participantDetails: {
+        [myProfile.uid]: myProfile,
+        [targetUser.uid]: targetUser,
+      },
+    });
+    setPanelMode(null);
+    setLookupContact('');
+  };
+
   const handleStartNewChat = async (e) => {
     e.preventDefault();
     setLookupError('');
-    const formatted = lookupPhone.replace(/\s+/g, '');
-
-    if (formatted === profile?.phoneNumber) {
-      return setLookupError("You can't start a chat with your own number.");
-    }
+    const clean = lookupContact.trim();
+    if (!clean) return;
 
     setLookupLoading(true);
     try {
-      const targetUser = await findUserByPhone(formatted);
+      const targetUser = await findUserByContact(clean);
       if (!targetUser) {
-        setLookupError('No PulseChat account found with this number.');
+        setLookupError('No PulseChat account found with that phone or email.');
         return;
       }
-      const chatId = await getOrCreateDirectChat(profile, targetUser);
-      setActiveTab('chats');
-      onSelectChat({
-        id: chatId,
-        type: 'direct',
-        participants: [profile.uid, targetUser.uid],
-        participantDetails: {
-          [profile.uid]: profile,
-          [targetUser.uid]: targetUser,
-        },
-      });
-      setPanelMode(null);
-      setLookupPhone('+91');
+      if (targetUser.uid === user?.uid) {
+        setLookupError("You can't start a chat with yourself.");
+        return;
+      }
+      await openDirectChatWith(targetUser);
     } catch (err) {
       setLookupError(err.message || 'Could not start chat.');
     } finally {
@@ -118,23 +182,26 @@ export default function Sidebar({
 
   const handleAddGroupMember = async () => {
     setLookupError('');
-    const formatted = groupPhone.replace(/\s+/g, '');
-    if (formatted === profile?.phoneNumber) {
-      return setLookupError('You are automatically added to the group.');
-    }
-    if (groupMembers.some((m) => m.phoneNumber === formatted)) {
-      return setLookupError('Member already added.');
-    }
+    const clean = groupContact.trim();
+    if (!clean) return;
 
     setLookupLoading(true);
     try {
-      const found = await findUserByPhone(formatted);
+      const found = await findUserByContact(clean);
       if (!found) {
-        setLookupError('No PulseChat account found with this number.');
+        setLookupError('No PulseChat account found with that phone or email.');
+        return;
+      }
+      if (found.uid === user?.uid) {
+        setLookupError('You are automatically added to the group.');
+        return;
+      }
+      if (groupMembers.some((m) => m.uid === found.uid)) {
+        setLookupError('Member already added.');
         return;
       }
       setGroupMembers((prev) => [...prev, found]);
-      setGroupPhone('+91');
+      setGroupContact('');
     } catch (err) {
       setLookupError(err.message || 'Lookup failed.');
     } finally {
@@ -148,9 +215,17 @@ export default function Sidebar({
     if (!groupName.trim()) return setLookupError('Enter a group name.');
     if (groupMembers.length === 0) return setLookupError('Add at least one member.');
 
+    const myProfile = profile || {
+      uid: user.uid,
+      name: user.displayName || 'PulseChat User',
+      phoneNumber: user.phoneNumber || '',
+      email: user.email || '',
+      avatar: user.photoURL || '',
+    };
+
     setLookupLoading(true);
     try {
-      const newGroup = await createGroupChat(profile, groupName, groupMembers);
+      const newGroup = await createGroupChat(myProfile, groupName, groupMembers);
       setActiveTab('groups');
       onSelectChat(newGroup);
       setPanelMode(null);
@@ -175,7 +250,7 @@ export default function Sidebar({
       } w-full md:w-80 lg:w-96 flex-col bg-slate-900/60 backdrop-blur-xl border-r border-white/10 h-full`}
     >
       {/* Top Profile Header */}
-      <div className="p-4 border-b border-white/10 flex items-center justify-between">
+      <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2">
         <div
           onClick={() => setShowProfile(true)}
           className="flex items-center gap-3 min-w-0 cursor-pointer hover:opacity-80"
@@ -192,18 +267,18 @@ export default function Sidebar({
           <div className="min-w-0">
             <h2 className="font-semibold text-sm truncate">{profile?.name || 'PulseChat'}</h2>
             <p className="text-xs text-slate-400 truncate">
-              {profile?.vibe || profile?.phoneNumber}
+              {profile?.vibe || profile?.phoneNumber || profile?.email || 'Guest Demo'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             onClick={() => {
               setLookupError('');
               setPanelMode(panelMode === 'direct' ? null : 'direct');
             }}
-            title="New Chat by Phone"
+            title="New Chat"
             className={`p-2 rounded-xl transition cursor-pointer ${
               panelMode === 'direct' ? 'bg-white/15 text-white' : 'hover:bg-white/10 text-slate-300'
             }`}
@@ -221,6 +296,17 @@ export default function Sidebar({
             }`}
           >
             <Users className="w-4 h-4" />
+          </button>
+          <button
+            onClick={handleToggleNotifications}
+            title={notifStatus === 'granted' ? 'Notifications Enabled' : 'Enable Desktop Notifications'}
+            className={`p-2 rounded-xl transition cursor-pointer ${
+              notifStatus === 'granted'
+                ? 'text-emerald-400 hover:bg-white/10'
+                : 'text-slate-400 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            {notifStatus === 'granted' ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
           </button>
           <button
             onClick={onCycleTheme}
@@ -251,16 +337,16 @@ export default function Sidebar({
       {/* 3-Tab Navigation Bar: Chats | Groups | Moments */}
       <div className="p-2 border-b border-white/10 grid grid-cols-3 gap-1 bg-slate-950/30">
         {[
-          { id: 'chats', label: 'Chats', icon: MessageSquare },
-          { id: 'groups', label: 'Groups', icon: Users },
-          { id: 'moments', label: 'Moments', icon: Sparkles },
-        ].map(({ id, label, icon: Icon }) => {
+          { id: 'chats', label: 'Chats', icon: MessageSquare, badge: unreadDirectCount },
+          { id: 'groups', label: 'Groups', icon: Users, badge: unreadGroupCount },
+          { id: 'moments', label: 'Moments', icon: Sparkles, badge: 0 },
+        ].map(({ id, label, icon: Icon, badge }) => {
           const isActive = activeTab === id;
           return (
             <button
               key={id}
               onClick={() => setActiveTab(id)}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer relative ${
                 isActive
                   ? `bg-gradient-to-r ${theme.gradient} text-white shadow`
                   : 'text-slate-400 hover:text-white hover:bg-white/5'
@@ -268,26 +354,31 @@ export default function Sidebar({
             >
               <Icon className="w-3.5 h-3.5" />
               {label}
+              {badge > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-cyan-400 text-slate-950">
+                  {badge}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Direct Chat Panel */}
+      {/* Direct Chat Panel + People Directory */}
       {panelMode === 'direct' && (
-        <form onSubmit={handleStartNewChat} className="p-3 bg-slate-800/70 border-b border-white/10 space-y-2">
+        <form onSubmit={handleStartNewChat} className="p-3 bg-slate-800/70 border-b border-white/10 space-y-2.5">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-300">Start chat by phone number</p>
-            <button type="button" onClick={() => setPanelMode(null)} className="text-slate-400 hover:text-white">
+            <p className="text-xs font-medium text-slate-300">Start chat by phone or email</p>
+            <button type="button" onClick={() => setPanelMode(null)} className="text-slate-400 hover:text-white cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="flex gap-2">
             <input
-              type="tel"
-              value={lookupPhone}
-              onChange={(e) => setLookupPhone(e.target.value)}
-              placeholder="+919876543210"
+              type="text"
+              value={lookupContact}
+              onChange={(e) => setLookupContact(e.target.value)}
+              placeholder="+91... or email@gmail.com"
               className="flex-1 bg-slate-900/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
               required
             />
@@ -300,6 +391,38 @@ export default function Sidebar({
             </button>
           </div>
           {lookupError && <p className="text-xs text-rose-400">{lookupError}</p>}
+
+          {directoryUsers.length > 0 && (
+            <div className="pt-2 border-t border-white/10 space-y-1 max-h-40 overflow-y-auto">
+              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                People on PulseChat
+              </p>
+              {directoryUsers.map((u) => (
+                <button
+                  key={u.uid}
+                  type="button"
+                  onClick={() => openDirectChatWith(u)}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-white/10 text-left text-xs transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-6 h-6 rounded-full bg-slate-700 overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0">
+                      {u.avatar ? (
+                        <img src={u.avatar} alt={u.name} className="w-full h-full object-cover" />
+                      ) : (
+                        u.name?.[0]?.toUpperCase() || '?'
+                      )}
+                    </div>
+                    <span className="truncate font-medium text-slate-200">{u.name}</span>
+                  </div>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      u.online ? 'bg-emerald-400' : 'bg-slate-600'
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </form>
       )}
 
@@ -308,7 +431,7 @@ export default function Sidebar({
         <form onSubmit={handleCreateGroup} className="p-3 bg-slate-800/70 border-b border-white/10 space-y-2.5">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-slate-300">Create Group Chat</p>
-            <button type="button" onClick={() => setPanelMode(null)} className="text-slate-400 hover:text-white">
+            <button type="button" onClick={() => setPanelMode(null)} className="text-slate-400 hover:text-white cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -322,10 +445,10 @@ export default function Sidebar({
           />
           <div className="flex gap-2">
             <input
-              type="tel"
-              value={groupPhone}
-              onChange={(e) => setGroupPhone(e.target.value)}
-              placeholder="+919876543210"
+              type="text"
+              value={groupContact}
+              onChange={(e) => setGroupContact(e.target.value)}
+              placeholder="+91... or email@gmail.com"
               className="flex-1 bg-slate-900/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
             />
             <button
@@ -349,12 +472,30 @@ export default function Sidebar({
                   <button
                     type="button"
                     onClick={() => setGroupMembers((prev) => prev.filter((x) => x.uid !== m.uid))}
-                    className="hover:text-rose-400"
+                    className="hover:text-rose-400 cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
                 </span>
               ))}
+            </div>
+          )}
+
+          {directoryUsers.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-1">
+              {directoryUsers
+                .filter((u) => !groupMembers.some((m) => m.uid === u.uid))
+                .slice(0, 6)
+                .map((u) => (
+                  <button
+                    key={u.uid}
+                    type="button"
+                    onClick={() => setGroupMembers((prev) => [...prev, u])}
+                    className="px-2 py-0.5 rounded-full bg-slate-900/80 hover:bg-white/10 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+                  >
+                    + {u.name}
+                  </button>
+                ))}
             </div>
           )}
 
@@ -380,8 +521,9 @@ export default function Sidebar({
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={searchInputRef}
                 type="text"
-                placeholder={activeTab === 'groups' ? 'Search groups...' : 'Search chats...'}
+                placeholder={activeTab === 'groups' ? 'Search groups... (Ctrl+K)' : 'Search chats... (Ctrl+K)'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full bg-slate-800/60 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm placeholder:text-slate-500 focus:outline-none focus:border-white/25"
@@ -408,7 +550,7 @@ export default function Sidebar({
                   <>
                     <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-40" />
                     <p className="text-sm">No direct chats yet</p>
-                    <p className="text-xs mt-1">Click the + icon above to message a number.</p>
+                    <p className="text-xs mt-1">Click the + icon above to start chatting.</p>
                   </>
                 )}
               </div>
@@ -416,6 +558,8 @@ export default function Sidebar({
               filteredChats.map((chat) => {
                 const meta = getChatMeta(chat);
                 const isActive = activeChat?.id === chat.id;
+                const unread = isChatUnread(chat);
+
                 return (
                   <button
                     key={chat.id}
@@ -439,14 +583,19 @@ export default function Sidebar({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-sm truncate">{meta.name}</span>
-                        <span className="text-[11px] text-slate-400 shrink-0">
+                        <span className={`text-sm truncate ${unread ? 'font-bold text-white' : 'font-medium'}`}>
+                          {meta.name}
+                        </span>
+                        <span className={`text-[11px] shrink-0 ${unread ? 'text-cyan-400 font-semibold' : 'text-slate-400'}`}>
                           {formatTime(chat.updatedAt)}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 truncate mt-0.5">
-                        {chat.lastMessage || meta.subtitle}
-                      </p>
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <p className={`text-xs truncate ${unread ? 'text-slate-200 font-medium' : 'text-slate-400'}`}>
+                          {chat.lastMessage || meta.subtitle}
+                        </p>
+                        {unread && <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 shadow shadow-cyan-400/60" />}
+                      </div>
                     </div>
                   </button>
                 );

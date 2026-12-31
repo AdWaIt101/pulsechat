@@ -2,11 +2,12 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
   signOut,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInAnonymously,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 
 const AuthContext = createContext(null);
@@ -18,103 +19,139 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const ensureUserProfile = async (firebaseUser, overrides = {}) => {
+    const userRef = doc(db, 'users', firebaseUser.uid);
+    const snap = await getDoc(userRef);
+
+    if (!snap.exists()) {
+      const newProfile = {
+        uid: firebaseUser.uid,
+        name:
+          overrides.name ||
+          firebaseUser.displayName ||
+          (firebaseUser.isAnonymous
+            ? `Guest ${Math.floor(1000 + Math.random() * 9000)}`
+            : 'PulseChat User'),
+        email: firebaseUser.email || '',
+        phoneNumber: firebaseUser.phoneNumber || '',
+        avatar: firebaseUser.photoURL || '',
+        vibe: overrides.vibe || (firebaseUser.isAnonymous ? '✨ Exploring PulseChat' : ''),
+        isGuest: Boolean(firebaseUser.isAnonymous),
+        online: true,
+        lastSeen: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      };
+      await setDoc(userRef, newProfile);
+      return newProfile;
+    }
+
+    const existing = snap.data();
+    await setDoc(
+      userRef,
+      {
+        online: true,
+        lastSeen: serverTimestamp(),
+        ...(overrides.name ? { name: overrides.name } : {}),
+        ...(firebaseUser.photoURL && !existing.avatar ? { avatar: firebaseUser.photoURL } : {}),
+      },
+      { merge: true }
+    );
+    return existing;
+  };
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
+    let unsubProfile = null;
 
-      if (firebaseUser) {
-        const userRef = doc(db, 'users', firebaseUser.uid);
-        const snap = await getDoc(userRef);
-
-        if (snap.exists()) {
-          setProfile(snap.data());
-          await setDoc(userRef, { online: true, lastSeen: serverTimestamp() }, { merge: true });
-        } else {
-          const initialProfile = {
-            uid: firebaseUser.uid,
-            phoneNumber: firebaseUser.phoneNumber || '',
-            name: 'PulseChat User',
-            about: 'Hey there! I am using PulseChat.',
-            avatar: '',
-            online: true,
-            createdAt: serverTimestamp(),
-            lastSeen: serverTimestamp(),
-          };
-          await setDoc(userRef, initialProfile);
-          setProfile(initialProfile);
-        }
-      } else {
-        setProfile(null);
+    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = null;
       }
 
-      setLoading(false);
+      if (!firebaseUser) {
+        setUser(null);
+        setProfile(null);
+        setLoading(false);
+        return;
+      }
+
+      setUser(firebaseUser);
+      await ensureUserProfile(firebaseUser).catch(() => {});
+
+      unsubProfile = onSnapshot(doc(db, 'users', firebaseUser.uid), (snap) => {
+        if (snap.exists()) {
+          setProfile({ uid: firebaseUser.uid, ...snap.data() });
+        }
+        setLoading(false);
+      });
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubAuth();
+      if (unsubProfile) unsubProfile();
+    };
   }, []);
 
-  const setupRecaptcha = (containerId = 'recaptcha-container') => {
-    if (!window.recaptchaVerifier) {
-      window.recaptchaVerifier = new RecaptchaVerifier(auth, containerId, {
-        size: 'invisible',
-      });
-    }
-    return window.recaptchaVerifier;
-  };
-
-  const sendOtp = async (phoneNumber) => {
-    const verifier = setupRecaptcha();
-    const confirmationResult = await signInWithPhoneNumber(auth, phoneNumber, verifier);
-    window.confirmationResult = confirmationResult;
-    return confirmationResult;
-  };
-
-  const verifyOtp = async (otpCode, displayName) => {
-    if (!window.confirmationResult) {
-      throw new Error('No OTP session found. Please request a new code.');
-    }
-    const result = await window.confirmationResult.confirm(otpCode);
-
-    if (displayName?.trim()) {
-      const userRef = doc(db, 'users', result.user.uid);
-      await setDoc(
-        userRef,
-        {
-          uid: result.user.uid,
-          phoneNumber: result.user.phoneNumber,
-          name: displayName.trim(),
-          online: true,
-          lastSeen: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      setProfile((prev) => ({ ...prev, name: displayName.trim() }));
-    }
-
-    return result.user;
-  };
-
-  const updateUserProfile = async (updates) => {
-    if (!user) return;
+  // Keep presence synced on tab close / visibility change
+  useEffect(() => {
+    if (!user?.uid) return;
     const userRef = doc(db, 'users', user.uid);
-    await setDoc(userRef, { ...updates, lastSeen: serverTimestamp() }, { merge: true });
-    setProfile((prev) => ({ ...prev, ...updates }));
+
+    const setOnline = (isOnline) => {
+      setDoc(userRef, { online: isOnline, lastSeen: serverTimestamp() }, { merge: true }).catch(
+        () => {}
+      );
+    };
+
+    const handleVisibility = () => setOnline(!document.hidden);
+    const handleUnload = () => setOnline(false);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [user?.uid]);
+
+  const signInWithGoogle = async () => {
+    const provider = new GoogleAuthProvider();
+    const res = await signInWithPopup(auth, provider);
+    await ensureUserProfile(res.user);
+    return res.user;
+  };
+
+  const signInAsGuest = async (customName = '') => {
+    const res = await signInAnonymously(auth);
+    await ensureUserProfile(res.user, {
+      name: customName.trim() || `Guest ${Math.floor(1000 + Math.random() * 9000)}`,
+    });
+    return res.user;
   };
 
   const logout = async () => {
-    if (user) {
+    if (user?.uid) {
       await setDoc(
         doc(db, 'users', user.uid),
         { online: false, lastSeen: serverTimestamp() },
         { merge: true }
-      );
+      ).catch(() => {});
     }
     await signOut(auth);
   };
 
   return (
     <AuthContext.Provider
-      value={{ user, profile, loading, sendOtp, verifyOtp, updateUserProfile, logout }}
+      value={{
+        user,
+        profile,
+        loading,
+        signInWithGoogle,
+        signInAsGuest,
+        ensureUserProfile,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

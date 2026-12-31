@@ -11,13 +11,20 @@ import {
   query,
   where,
   orderBy,
+  limit,
+  limitToLast,
   onSnapshot,
   serverTimestamp,
   deleteField,
+  arrayUnion,
+  arrayRemove,
 } from 'firebase/firestore';
 import { db } from './firebase';
 
-// Compress any image/blob to a lightweight Base64 data URL (works without Firebase Storage)
+const CLOUDINARY_CLOUD = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
+const CLOUDINARY_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+
+// Compress image/blob to lightweight Base64 fallback (works on free Spark plan)
 const fileToCompressedDataUrl = (fileOrBlob, maxWidth = 800, quality = 0.7) =>
   new Promise((resolve, reject) => {
     if (!fileOrBlob.type?.startsWith('image/')) {
@@ -46,17 +53,69 @@ const fileToCompressedDataUrl = (fileOrBlob, maxWidth = 800, quality = 0.7) =>
     img.src = url;
   });
 
+// Upload to Cloudinary if configured in .env; otherwise fall back to compressed Base64
+const uploadMediaAsset = async (fileOrBlob, maxWidth = 800, quality = 0.7) => {
+  if (CLOUDINARY_CLOUD && CLOUDINARY_PRESET) {
+    try {
+      const formData = new FormData();
+      formData.append('file', fileOrBlob);
+      formData.append('upload_preset', CLOUDINARY_PRESET);
+      const res = await fetch(
+        `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/auto/upload`,
+        { method: 'POST', body: formData }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.secure_url) return data.secure_url;
+      }
+    } catch {
+      // Fallback to local compression if Cloudinary request fails
+    }
+  }
+  return fileToCompressedDataUrl(fileOrBlob, maxWidth, quality);
+};
+
 export const getDirectChatId = (uid1, uid2) => [uid1, uid2].sort().join('_');
 
 export const findUserByPhone = async (phoneNumber) => {
-  const q = query(collection(db, 'users'), where('phoneNumber', '==', phoneNumber.trim()));
+  const q = query(collection(db, 'users'), where('phoneNumber', '==', phoneNumber.replace(/\s+/g, '')));
   const snap = await getDocs(q);
   if (snap.empty) return null;
   return snap.docs[0].data();
 };
 
+// Find user by phone number OR email address
+export const findUserByContact = async (input) => {
+  const clean = input.trim();
+  if (!clean) return null;
+
+  const normalizedPhone = clean.replace(/\s+/g, '');
+  const byPhone = await getDocs(
+    query(collection(db, 'users'), where('phoneNumber', '==', normalizedPhone))
+  );
+  if (!byPhone.empty) return byPhone.docs[0].data();
+
+  const byEmail = await getDocs(
+    query(collection(db, 'users'), where('email', '==', clean.toLowerCase()))
+  );
+  if (!byEmail.empty) return byEmail.docs[0].data();
+
+  return null;
+};
+
+// Subscribe to PulseChat users directory (for instant Google/Guest discovery)
+export const subscribeToDirectoryUsers = (currentUid, callback) => {
+  const q = query(collection(db, 'users'), limit(30));
+  return onSnapshot(q, (snapshot) => {
+    const users = snapshot.docs
+      .map((d) => ({ uid: d.id, ...d.data() }))
+      .filter((u) => u.uid !== currentUid);
+    callback(users);
+  });
+};
+
 export const uploadAvatar = async (uid, file) => {
-  return fileToCompressedDataUrl(file, 256, 0.75);
+  return uploadMediaAsset(file, 256, 0.75);
 };
 
 export const updateUserProfile = async (uid, updates) => {
@@ -75,20 +134,24 @@ export const getOrCreateDirectChat = async (currentUserProfile, targetUserProfil
       participants: [currentUserProfile.uid, targetUserProfile.uid],
       participantDetails: {
         [currentUserProfile.uid]: {
-          name: currentUserProfile.name,
-          phoneNumber: currentUserProfile.phoneNumber,
+          name: currentUserProfile.name || 'PulseChat User',
+          phoneNumber: currentUserProfile.phoneNumber || '',
+          email: currentUserProfile.email || '',
           avatar: currentUserProfile.avatar || '',
         },
         [targetUserProfile.uid]: {
-          name: targetUserProfile.name,
-          phoneNumber: targetUserProfile.phoneNumber,
+          name: targetUserProfile.name || 'PulseChat User',
+          phoneNumber: targetUserProfile.phoneNumber || '',
+          email: targetUserProfile.email || '',
           avatar: targetUserProfile.avatar || '',
         },
       },
       typing: {},
+      lastReadAt: { [currentUserProfile.uid]: serverTimestamp() },
       pinnedMessage: null,
       wallpaper: null,
       lastMessage: '',
+      lastSenderId: '',
       updatedAt: serverTimestamp(),
     });
   }
@@ -103,8 +166,9 @@ export const createGroupChat = async (currentUserProfile, groupName, memberProfi
 
   allMembers.forEach((m) => {
     participantDetails[m.uid] = {
-      name: m.name,
-      phoneNumber: m.phoneNumber,
+      name: m.name || 'PulseChat User',
+      phoneNumber: m.phoneNumber || '',
+      email: m.email || '',
       avatar: m.avatar || '',
     };
   });
@@ -116,9 +180,11 @@ export const createGroupChat = async (currentUserProfile, groupName, memberProfi
     participants,
     participantDetails,
     typing: {},
+    lastReadAt: { [currentUserProfile.uid]: serverTimestamp() },
     pinnedMessage: null,
     wallpaper: null,
-    lastMessage: `${currentUserProfile.name} created the group`,
+    lastMessage: `${currentUserProfile.name || 'Someone'} created the group`,
+    lastSenderId: currentUserProfile.uid,
     updatedAt: serverTimestamp(),
   });
 
@@ -126,9 +192,41 @@ export const createGroupChat = async (currentUserProfile, groupName, memberProfi
     id: chatRef.id,
     type: 'group',
     groupName: groupName.trim(),
+    createdBy: currentUserProfile.uid,
     participants,
     participantDetails,
   };
+};
+
+// Group Admin Controls
+export const renameGroup = async (chatId, newName) => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    groupName: newName.trim(),
+    updatedAt: serverTimestamp(),
+  });
+};
+
+export const addMemberToGroup = async (chatId, memberProfile) => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    participants: arrayUnion(memberProfile.uid),
+    [`participantDetails.${memberProfile.uid}`]: {
+      name: memberProfile.name || 'PulseChat User',
+      phoneNumber: memberProfile.phoneNumber || '',
+      email: memberProfile.email || '',
+      avatar: memberProfile.avatar || '',
+    },
+    lastMessage: `${memberProfile.name || 'A member'} joined the group`,
+    updatedAt: serverTimestamp(),
+  });
+};
+
+export const removeMemberFromGroup = async (chatId, memberUid, memberName = 'A member') => {
+  await updateDoc(doc(db, 'chats', chatId), {
+    participants: arrayRemove(memberUid),
+    [`participantDetails.${memberUid}`]: deleteField(),
+    lastMessage: `${memberName} left the group`,
+    updatedAt: serverTimestamp(),
+  });
 };
 
 export const subscribeToUserChats = (uid, callback) => {
@@ -163,10 +261,20 @@ export const setTypingStatus = async (chatId, uid, isTyping) => {
   }).catch(() => {});
 };
 
-export const subscribeToMessages = (chatId, callback) => {
+// Real Read Receipts
+export const markChatAsRead = async (chatId, uid) => {
+  if (!chatId || !uid) return;
+  await updateDoc(doc(db, 'chats', chatId), {
+    [`lastReadAt.${uid}`]: serverTimestamp(),
+  }).catch(() => {});
+};
+
+// Paginated Real-Time Message Subscription
+export const subscribeToMessages = (chatId, messageLimit = 40, callback) => {
   const q = query(
     collection(db, 'chats', chatId, 'messages'),
-    orderBy('createdAt', 'asc')
+    orderBy('createdAt', 'asc'),
+    limitToLast(messageLimit)
   );
 
   return onSnapshot(q, (snapshot) => {
@@ -189,6 +297,8 @@ export const sendMessage = async (
     mediaUrl,
     replyTo,
     isGhost,
+    expiresAt: null,
+    edited: false,
     reactions: {},
     status: 'sent',
     createdAt: serverTimestamp(),
@@ -202,10 +312,28 @@ export const sendMessage = async (
     doc(db, 'chats', chatId),
     {
       lastMessage: preview,
+      lastSenderId: senderId,
+      [`lastReadAt.${senderId}`]: serverTimestamp(),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
   );
+};
+
+// Server-Synced 10s Ghost Self-Destruct Timer
+export const startGhostDestruct = async (chatId, messageId, durationMs = 10000) => {
+  await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+    expiresAt: Date.now() + durationMs,
+  }).catch(() => {});
+};
+
+// Edit Sent Message
+export const editMessage = async (chatId, messageId, newText) => {
+  await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+    text: newText.trim(),
+    edited: true,
+    editedAt: serverTimestamp(),
+  });
 };
 
 export const pinMessage = async (chatId, msg, senderName) => {
@@ -234,7 +362,7 @@ export const toggleReaction = async (chatId, messageId, uid, emoji, currentEmoji
 };
 
 export const uploadChatMedia = async (chatId, fileOrBlob) => {
-  return fileToCompressedDataUrl(fileOrBlob, 800, 0.7);
+  return uploadMediaAsset(fileOrBlob, 800, 0.7);
 };
 
 export const sendPoll = async (chatId, senderId, question, options) => {
@@ -257,6 +385,8 @@ export const sendPoll = async (chatId, senderId, question, options) => {
     doc(db, 'chats', chatId),
     {
       lastMessage: `📊 Poll: ${question.trim()}`,
+      lastSenderId: senderId,
+      [`lastReadAt.${senderId}`]: serverTimestamp(),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -271,7 +401,7 @@ export const votePoll = async (chatId, messageId, uid, optionIndex) => {
 };
 
 export const deleteMessage = async (chatId, messageId) => {
-  await deleteDoc(doc(db, 'chats', chatId, 'messages', messageId));
+  await deleteDoc(doc(db, 'chats', chatId, 'messages', messageId)).catch(() => {});
 };
 
 export const postMoment = async (profile, { text = '', mediaUrl = '', bgGradient = '' }) => {
@@ -298,7 +428,7 @@ export const subscribeToMoments = (callback) => {
 };
 
 export const compressWallpaper = async (file) => {
-  return fileToCompressedDataUrl(file, 1080, 0.65);
+  return uploadMediaAsset(file, 1080, 0.65);
 };
 
 export const updateChatWallpaper = async (chatId, wallpaper) => {

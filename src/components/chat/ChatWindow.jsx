@@ -1,5 +1,5 @@
 // src/components/chat/ChatWindow.jsx
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Send,
   Image as ImageIcon,
@@ -23,6 +23,13 @@ import {
   Eye,
   Upload,
   Paintbrush,
+  Search,
+  Pencil,
+  ChevronUp,
+  Settings,
+  UserMinus,
+  UserPlus,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -30,7 +37,10 @@ import {
   subscribeToChatDoc,
   subscribeToUserPresence,
   setTypingStatus,
+  markChatAsRead,
   sendMessage,
+  editMessage,
+  startGhostDestruct,
   toggleReaction,
   uploadChatMedia,
   sendPoll,
@@ -39,13 +49,20 @@ import {
   pinMessage,
   unpinMessage,
   updateChatWallpaper,
+  findUserByContact,
+  renameGroup,
+  addMemberToGroup,
+  removeMemberFromGroup,
 } from '../../services/chatService';
-import PollModal from './PollModal';
-import DoodleModal from './DoodleModal';
-import WallpaperModal, { getWallpaperStyle } from './WallpaperModal';
+import { getWallpaperStyle } from './WallpaperModal';
+
+const PollModal = lazy(() => import('./PollModal'));
+const DoodleModal = lazy(() => import('./DoodleModal'));
+const WallpaperModal = lazy(() => import('./WallpaperModal'));
 
 const QUICK_REACTIONS = ['❤️', '😂', '👍', '🔥', '😮'];
 const COMPOSER_EMOJIS = ['😀', '😂', '❤️', '🔥', '👍', '🎉', '😮', '😢', '🙏', '✨', '🚀', '💯'];
+const PAGE_SIZE = 40;
 
 const playPopSound = () => {
   try {
@@ -66,25 +83,50 @@ const playPopSound = () => {
   }
 };
 
-function GhostContent({ msg, onExpire, onPreviewImage }) {
-  const [revealed, setRevealed] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(10);
+// Safely render clickable URLs inside text bubbles
+const renderTextWithLinks = (content) => {
+  const parts = content.split(/(https?:\/\/[^\s]+)/g);
+  return parts.map((part, idx) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={idx}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline decoration-white/70 hover:text-cyan-200 break-all"
+      >
+        {part}
+      </a>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+};
+
+function GhostContent({ msg, onReveal, onExpire, onPreviewImage }) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    msg.expiresAt ? Math.max(0, Math.ceil((msg.expiresAt - Date.now()) / 1000)) : 10
+  );
+
+  const isRevealed = Boolean(msg.expiresAt);
 
   useEffect(() => {
-    if (!revealed) return;
-    if (secondsLeft <= 0) {
-      onExpire();
-      return;
-    }
-    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [revealed, secondsLeft, onExpire]);
+    if (!msg.expiresAt) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((msg.expiresAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) onExpire();
+    };
+    tick();
+    const interval = setInterval(tick, 500);
+    return () => clearInterval(interval);
+  }, [msg.expiresAt, onExpire]);
 
-  if (!revealed) {
+  if (!isRevealed) {
     return (
       <button
         type="button"
-        onClick={() => setRevealed(true)}
+        onClick={onReveal}
         className="flex items-center gap-2 px-3 py-2 rounded-xl bg-black/30 hover:bg-black/45 border border-white/20 text-xs font-medium transition cursor-pointer"
       >
         <Eye className="w-4 h-4 text-cyan-300" />
@@ -107,26 +149,43 @@ function GhostContent({ msg, onExpire, onPreviewImage }) {
           className="rounded-xl max-h-64 object-cover cursor-zoom-in"
         />
       )}
-      {msg.text && <p className="text-sm whitespace-pre-wrap break-words">{msg.text}</p>}
+      {msg.text && (
+        <p className="text-sm whitespace-pre-wrap break-words">{renderTextWithLinks(msg.text)}</p>
+      )}
     </div>
   );
 }
 
-export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) {
-  const { user } = useAuth();
+export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, onStartCall }) {
+  const { user, profile } = useAuth();
   const [messages, setMessages] = useState([]);
+  const [messageLimit, setMessageLimit] = useState(PAGE_SIZE);
   const [liveChat, setLiveChat] = useState(activeChat);
   const [peerPresence, setPeerPresence] = useState(null);
+
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState(null);
+  const [editingMsg, setEditingMsg] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
+
   const [showPollModal, setShowPollModal] = useState(false);
   const [showDoodleModal, setShowDoodleModal] = useState(false);
   const [showWallpaperModal, setShowWallpaperModal] = useState(false);
+  const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [showEmojis, setShowEmojis] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // In-chat search
+  const [showSearch, setShowSearch] = useState(false);
+  const [chatSearch, setChatSearch] = useState('');
+
+  // Group admin form state
+  const [editGroupName, setEditGroupName] = useState('');
+  const [newMemberContact, setNewMemberContact] = useState('');
+  const [groupAdminError, setGroupAdminError] = useState('');
+  const [groupAdminBusy, setGroupAdminBusy] = useState(false);
 
   const [ghostMode, setGhostMode] = useState(false);
   const [stagedImage, setStagedImage] = useState(null);
@@ -138,25 +197,47 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
   const audioChunksRef = useRef([]);
   const typingTimeoutRef = useRef(null);
   const prevMsgCountRef = useRef(0);
+  const msgRefs = useRef({});
 
   const isGroup = activeChat?.type === 'group';
   const otherUid = !isGroup
     ? activeChat?.participants?.find((uid) => uid !== user?.uid)
     : null;
 
+  // Reset per-chat state when switching conversations
+  useEffect(() => {
+    setMessageLimit(PAGE_SIZE);
+    setReplyTo(null);
+    setEditingMsg(null);
+    setStagedImage(null);
+    setShowSearch(false);
+    setChatSearch('');
+    setShowGroupSettings(false);
+    prevMsgCountRef.current = 0;
+  }, [activeChat?.id]);
+
+  // Subscribe to paginated messages + live chat metadata
   useEffect(() => {
     if (!activeChat?.id) return;
-    setReplyTo(null);
-    setStagedImage(null);
-    prevMsgCountRef.current = 0;
-    const unsubMsgs = subscribeToMessages(activeChat.id, setMessages);
+    const unsubMsgs = subscribeToMessages(activeChat.id, messageLimit, setMessages);
     const unsubChat = subscribeToChatDoc(activeChat.id, setLiveChat);
     return () => {
       unsubMsgs();
       unsubChat();
       if (user?.uid) setTypingStatus(activeChat.id, user.uid, false);
     };
-  }, [activeChat?.id, user?.uid]);
+  }, [activeChat?.id, messageLimit, user?.uid]);
+
+  // Mark chat read when opened or when new messages arrive while visible
+  useEffect(() => {
+    if (!activeChat?.id || !user?.uid) return;
+    if (!document.hidden) {
+      markChatAsRead(activeChat.id, user.uid);
+    }
+    const onFocus = () => markChatAsRead(activeChat.id, user.uid);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [activeChat?.id, user?.uid, messages.length]);
 
   useEffect(() => {
     if (!otherUid) {
@@ -166,20 +247,33 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
     return subscribeToUserPresence(otherUid, setPeerPresence);
   }, [otherUid]);
 
+  // Auto-scroll to bottom on new incoming/sent messages (skip when loading older history)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (messageLimit === PAGE_SIZE) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, messageLimit]);
 
+  // Sound + Unread Tab Badge + Native Browser Notification
   useEffect(() => {
     if (messages.length > prevMsgCountRef.current && prevMsgCountRef.current > 0) {
       const latest = messages[messages.length - 1];
       if (latest.senderId !== user?.uid) {
         playPopSound();
-        if (document.hidden) setUnreadCount((c) => c + 1);
+        if (document.hidden) {
+          setUnreadCount((c) => c + 1);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            const sender =
+              (liveChat || activeChat)?.participantDetails?.[latest.senderId]?.name || 'PulseChat';
+            new Notification(sender, {
+              body: latest.isGhost ? '👻 Sent a Ghost Message' : latest.text || 'Sent media',
+            });
+          }
+        }
       }
     }
     prevMsgCountRef.current = messages.length;
-  }, [messages, user?.uid]);
+  }, [messages, user?.uid, liveChat, activeChat]);
 
   useEffect(() => {
     document.title = unreadCount > 0 ? `(${unreadCount}) PulseChat` : 'PulseChat — Real-Time Messaging';
@@ -187,6 +281,39 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [unreadCount]);
+
+  // Escape key shortcut to close modals/search/edit or go back home
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (previewImage) setPreviewImage(null);
+      else if (showWallpaperModal) setShowWallpaperModal(false);
+      else if (showDoodleModal) setShowDoodleModal(false);
+      else if (showPollModal) setShowPollModal(false);
+      else if (showGroupSettings) setShowGroupSettings(false);
+      else if (showSearch) {
+        setShowSearch(false);
+        setChatSearch('');
+      } else if (editingMsg) {
+        setEditingMsg(null);
+        setText('');
+      } else if (replyTo) setReplyTo(null);
+      else if (activeChat) onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    previewImage,
+    showWallpaperModal,
+    showDoodleModal,
+    showPollModal,
+    showGroupSettings,
+    showSearch,
+    editingMsg,
+    replyTo,
+    activeChat,
+    onBack,
+  ]);
 
   if (!activeChat) {
     return (
@@ -198,7 +325,11 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
         </div>
         <h2 className="text-xl font-bold">Welcome to PulseChat</h2>
         <p className="text-sm text-slate-400 max-w-sm mt-2">
-          Select a conversation from the sidebar or start a new 1-on-1 or group chat.
+          Select a conversation from the sidebar or press{' '}
+          <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/10 text-[11px]">
+            Ctrl+K
+          </kbd>{' '}
+          to jump straight to a chat.
         </p>
         {onOpenHomeBg && (
           <button
@@ -215,14 +346,33 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
   const chatData = liveChat || activeChat;
   const contact = !isGroup
-    ? chatData.participantDetails?.[otherUid] || { name: 'PulseChat User', phoneNumber: '', avatar: '' }
-    : { name: chatData.groupName || 'Group Chat', phoneNumber: `${chatData.participants?.length || 0} members`, avatar: '' };
+    ? chatData.participantDetails?.[otherUid] || {
+        name: 'PulseChat User',
+        phoneNumber: '',
+        email: '',
+        avatar: '',
+      }
+    : {
+        name: chatData.groupName || 'Group Chat',
+        phoneNumber: `${chatData.participants?.length || 0} members`,
+        email: '',
+        avatar: '',
+      };
 
   const peerAvatar = !isGroup ? peerPresence?.avatar || contact.avatar : '';
+  const isGroupAdmin = isGroup && chatData.createdBy === user?.uid;
 
   const typingUids = Object.entries(chatData.typing || {})
     .filter(([uid, isTyping]) => isTyping && uid !== user?.uid)
     .map(([uid]) => uid);
+
+  const isMessageSeen = (msg) => {
+    const msgMs = msg.createdAt?.toMillis?.();
+    if (!msgMs || !chatData.lastReadAt) return false;
+    return Object.entries(chatData.lastReadAt).some(
+      ([uid, ts]) => uid !== user?.uid && (ts?.toMillis?.() || 0) >= msgMs
+    );
+  };
 
   const getHeaderSubtitle = () => {
     if (typingUids.length > 0) {
@@ -234,7 +384,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
       }
       return 'typing...';
     }
-    if (isGroup) return `${chatData.participants?.length || 0} members`;
+    if (isGroup) return `${chatData.participants?.length || 0} members • Tap settings to manage`;
     if (peerPresence?.vibe) {
       return `${peerPresence.online ? 'Online' : 'Offline'} • ${peerPresence.vibe}`;
     }
@@ -246,7 +396,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
       });
       return `Last seen at ${t}`;
     }
-    return contact.phoneNumber;
+    return contact.phoneNumber || contact.email || 'PulseChat user';
   };
 
   const handleTextChange = (e) => {
@@ -283,6 +433,17 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
     if (!text.trim() && !stagedImage) return;
 
     const body = text.trim();
+
+    if (editingMsg) {
+      const targetId = editingMsg.id;
+      setEditingMsg(null);
+      setText('');
+      if (body && body !== editingMsg.text) {
+        await editMessage(activeChat.id, targetId, body);
+      }
+      return;
+    }
+
     const quote = replyTo;
     const isGhost = ghostMode;
     const imageToSend = stagedImage;
@@ -297,7 +458,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
     if (imageToSend) {
       setUploading(true);
       try {
-        const mediaUrl = await uploadChatMedia(activeChat.id, imageToSend.file, imageToSend.file.name);
+        const mediaUrl = await uploadChatMedia(activeChat.id, imageToSend.file);
         await sendMessage(activeChat.id, user.uid, {
           text: body,
           type: 'image',
@@ -324,7 +485,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
   const handleSendDoodle = async (blob) => {
     setUploading(true);
     try {
-      const mediaUrl = await uploadChatMedia(activeChat.id, blob, 'doodle.png');
+      const mediaUrl = await uploadChatMedia(activeChat.id, blob);
       await sendMessage(activeChat.id, user.uid, {
         type: 'doodle',
         mediaUrl,
@@ -360,7 +521,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
         const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
         setUploading(true);
         try {
-          const mediaUrl = await uploadChatMedia(activeChat.id, blob, 'voice-note.webm');
+          const mediaUrl = await uploadChatMedia(activeChat.id, blob);
           await sendMessage(activeChat.id, user.uid, { type: 'audio', mediaUrl, replyTo });
           setReplyTo(null);
         } catch (err) {
@@ -378,10 +539,72 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
     }
   };
 
+  // Group Admin Handlers
+  const openGroupSettings = () => {
+    setEditGroupName(chatData.groupName || '');
+    setNewMemberContact('');
+    setGroupAdminError('');
+    setShowGroupSettings(true);
+  };
+
+  const handleRenameGroup = async (e) => {
+    e.preventDefault();
+    if (!editGroupName.trim()) return;
+    setGroupAdminBusy(true);
+    try {
+      await renameGroup(activeChat.id, editGroupName);
+    } catch (err) {
+      setGroupAdminError(err.message);
+    } finally {
+      setGroupAdminBusy(false);
+    }
+  };
+
+  const handleAddMemberToGroup = async (e) => {
+    e.preventDefault();
+    setGroupAdminError('');
+    const clean = newMemberContact.trim();
+    if (!clean) return;
+    setGroupAdminBusy(true);
+    try {
+      const found = await findUserByContact(clean);
+      if (!found) {
+        setGroupAdminError('No PulseChat account found with that phone or email.');
+        return;
+      }
+      if (chatData.participants?.includes(found.uid)) {
+        setGroupAdminError('User is already in this group.');
+        return;
+      }
+      await addMemberToGroup(activeChat.id, found);
+      setNewMemberContact('');
+    } catch (err) {
+      setGroupAdminError(err.message);
+    } finally {
+      setGroupAdminBusy(false);
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    await removeMemberFromGroup(activeChat.id, user.uid, profile?.name || 'A member');
+    setShowGroupSettings(false);
+    onBack();
+  };
+
   const formatTime = (timestamp) => {
     if (!timestamp?.toDate) return '...';
     return timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
+
+  const visibleMessages = messages.filter(
+    (m) => !(m.isGhost && m.expiresAt && m.expiresAt <= Date.now())
+  );
+  const searchQuery = chatSearch.trim().toLowerCase();
+  const matchedIds = searchQuery
+    ? visibleMessages
+        .filter((m) => !m.isGhost && m.text?.toLowerCase().includes(searchQuery))
+        .map((m) => m.id)
+    : [];
 
   return (
     <main
@@ -403,16 +626,16 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
       )}
 
       {/* Chat Header */}
-      <header className="px-4 py-3 bg-slate-900/60 backdrop-blur-xl border-b border-white/10 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header className="px-4 py-3 bg-slate-900/60 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onBack}
-            title="Back to Home"
-            className="p-2 -ml-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
+            title="Back to Home (Esc)"
+            className="p-2 -ml-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="relative">
+          <div className="relative shrink-0">
             <div
               className={`w-10 h-10 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white overflow-hidden`}
             >
@@ -428,10 +651,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
               <span className="w-3 h-3 rounded-full bg-emerald-400 border-2 border-slate-900 absolute bottom-0 right-0" />
             )}
           </div>
-          <div>
-            <h3 className="font-semibold text-sm">{contact.name}</h3>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-sm truncate">{contact.name}</h3>
             <p
-              className={`text-xs ${
+              className={`text-xs truncate ${
                 typingUids.length > 0 ? 'text-emerald-400 font-medium animate-pulse' : 'text-slate-400'
               }`}
             >
@@ -440,7 +663,28 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <button
+            onClick={() => {
+              setShowSearch((s) => !s);
+              setChatSearch('');
+            }}
+            title="Search Messages"
+            className={`p-2 rounded-xl transition cursor-pointer ${
+              showSearch ? 'bg-white/15 text-white' : 'hover:bg-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+          {isGroup && (
+            <button
+              onClick={openGroupSettings}
+              title="Group Info & Settings"
+              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={() => setShowWallpaperModal(true)}
             title="Customize Chat Background"
@@ -448,20 +692,78 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
           >
             <Paintbrush className="w-4 h-4" />
           </button>
-          <button
-            onClick={() => alert('WebRTC Voice Calls coming next!')}
-            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
-          >
-            <Phone className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => alert('WebRTC Video Calls coming next!')}
-            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
-          >
-            <Video className="w-4 h-4" />
-          </button>
+          {!isGroup && (
+            <>
+              <button
+                onClick={() =>
+                  onStartCall?.(
+                    { uid: otherUid, name: contact.name, avatar: peerAvatar },
+                    'audio'
+                  )
+                }
+                title="Voice Call"
+                className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-emerald-400 transition cursor-pointer"
+              >
+                <Phone className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() =>
+                  onStartCall?.(
+                    { uid: otherUid, name: contact.name, avatar: peerAvatar },
+                    'video'
+                  )
+                }
+                title="Video Call"
+                className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-cyan-400 transition cursor-pointer"
+              >
+                <Video className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
       </header>
+
+      {/* In-Chat Search Bar */}
+      {showSearch && (
+        <div className="px-4 py-2 bg-slate-900/85 border-b border-white/10 flex items-center gap-2">
+          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <input
+            type="text"
+            autoFocus
+            value={chatSearch}
+            onChange={(e) => setChatSearch(e.target.value)}
+            placeholder="Search messages in this chat..."
+            className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+          />
+          {searchQuery && (
+            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <span>{matchedIds.length} found</span>
+              {matchedIds.length > 0 && (
+                <button
+                  onClick={() =>
+                    msgRefs.current[matchedIds[matchedIds.length - 1]]?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'center',
+                    })
+                  }
+                  className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                >
+                  Jump
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            onClick={() => {
+              setShowSearch(false);
+              setChatSearch('');
+            }}
+            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Pinned Message Banner */}
       {chatData.pinnedMessage && (
@@ -490,15 +792,33 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
         style={getWallpaperStyle(chatData.wallpaper)}
         className={`flex-1 overflow-y-auto p-4 space-y-4 ${!chatData.wallpaper ? 'chat-bg-pattern' : ''}`}
       >
-        {messages.map((msg) => {
+        {/* Pagination: Load Older Messages */}
+        {messages.length >= messageLimit && (
+          <div className="flex justify-center pb-2">
+            <button
+              onClick={() => setMessageLimit((l) => l + PAGE_SIZE)}
+              className="px-3.5 py-1.5 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-white/10 text-xs text-slate-300 inline-flex items-center gap-1.5 transition cursor-pointer shadow"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              Load older messages
+            </button>
+          </div>
+        )}
+
+        {visibleMessages.map((msg) => {
           const isMe = msg.senderId === user?.uid;
           const senderName = chatData.participantDetails?.[msg.senderId]?.name || 'User';
           const reactionsList = Object.values(msg.reactions || {});
           const myReaction = msg.reactions?.[user?.uid];
+          const isSearchMatch = matchedIds.includes(msg.id);
+          const seen = isMe && isMessageSeen(msg);
 
           return (
             <div
               key={msg.id}
+              ref={(el) => {
+                msgRefs.current[msg.id] = el;
+              }}
               className={`group flex flex-col animate-msg-in ${isMe ? 'items-end' : 'items-start'}`}
             >
               {/* Hover Action Bar */}
@@ -518,7 +838,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
                   onClick={() =>
                     setReplyTo({
                       id: msg.id,
-                      text: msg.text || (msg.type === 'image' ? '📷 Photo' : msg.type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note'),
+                      text:
+                        msg.text ||
+                        (msg.type === 'image' ? '📷 Photo' : msg.type === 'doodle' ? '🎨 Doodle' : '🎤 Voice Note'),
                       senderName: isMe ? 'You' : senderName,
                     })
                   }
@@ -527,6 +849,19 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
                 >
                   <Reply className="w-3.5 h-3.5" />
                 </button>
+                {isMe && msg.type === 'text' && !msg.isGhost && (
+                  <button
+                    onClick={() => {
+                      setEditingMsg(msg);
+                      setReplyTo(null);
+                      setText(msg.text || '');
+                    }}
+                    title="Edit message"
+                    className="p-1 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {!msg.isGhost && (
                   <button
                     onClick={() => pinMessage(activeChat.id, msg, isMe ? 'You' : senderName)}
@@ -549,7 +884,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
               {/* Message Bubble */}
               <div
-                className={`relative max-w-[75%] md:max-w-[65%] rounded-2xl px-4 py-2.5 shadow-md ${
+                className={`relative max-w-[75%] md:max-w-[65%] rounded-2xl px-4 py-2.5 shadow-md transition ${
+                  isSearchMatch ? 'ring-2 ring-amber-400' : ''
+                } ${
                   msg.isGhost
                     ? 'bg-slate-900/90 border border-dashed border-cyan-400/50 text-slate-100'
                     : isMe
@@ -571,6 +908,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
                 {msg.isGhost ? (
                   <GhostContent
                     msg={msg}
+                    onReveal={() => startGhostDestruct(activeChat.id, msg.id)}
                     onExpire={() => deleteMessage(activeChat.id, msg.id)}
                     onPreviewImage={setPreviewImage}
                   />
@@ -620,13 +958,23 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
                       );
                     })()}
 
-                    {msg.text && <p className="text-sm whitespace-pre-wrap break-words">{msg.text}</p>}
+                    {msg.text && (
+                      <p className="text-sm whitespace-pre-wrap break-words">
+                        {renderTextWithLinks(msg.text)}
+                      </p>
+                    )}
                   </>
                 )}
 
-                <div className="flex items-center justify-end gap-1 mt-1 opacity-75">
+                <div className="flex items-center justify-end gap-1 mt-1 opacity-80">
+                  {msg.edited && <span className="text-[10px] italic mr-0.5">edited</span>}
                   <span className="text-[10px]">{formatTime(msg.createdAt)}</span>
-                  {isMe && <CheckCheck className="w-3.5 h-3.5" />}
+                  {isMe && (
+                    <CheckCheck
+                      title={seen ? 'Seen' : 'Sent'}
+                      className={`w-3.5 h-3.5 ${seen ? 'text-cyan-200 drop-shadow' : 'opacity-60'}`}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -662,13 +1010,31 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
       {/* Composer */}
       <div className="p-3 bg-slate-900/60 backdrop-blur-xl border-t border-white/10">
+        {editingMsg && (
+          <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-cyan-400 flex items-center justify-between text-xs">
+            <div className="min-w-0">
+              <p className="font-semibold text-cyan-300">Editing message</p>
+              <p className="text-slate-400 truncate">{editingMsg.text}</p>
+            </div>
+            <button
+              onClick={() => {
+                setEditingMsg(null);
+                setText('');
+              }}
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {replyTo && (
           <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-indigo-400 flex items-center justify-between text-xs">
             <div className="min-w-0">
               <p className="font-semibold text-indigo-300">Replying to {replyTo.senderName}</p>
               <p className="text-slate-400 truncate">{replyTo.text}</p>
             </div>
-            <button onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-white">
+            <button onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -721,28 +1087,30 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
           <button
             type="button"
-            disabled={uploading}
+            disabled={uploading || Boolean(editingMsg)}
             onClick={() => fileInputRef.current?.click()}
             title="Attach Image"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-50"
+            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
           >
             {uploading ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" /> : <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
           </button>
 
           <button
             type="button"
+            disabled={Boolean(editingMsg)}
             onClick={() => setShowDoodleModal(true)}
             title="Draw Neon Doodle"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
           >
             <PenTool className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
 
           <button
             type="button"
+            disabled={Boolean(editingMsg)}
             onClick={() => setShowPollModal(true)}
             title="Create Poll"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
           >
             <BarChart2 className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -760,9 +1128,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
           <button
             type="button"
+            disabled={Boolean(editingMsg)}
             onClick={() => setGhostMode((g) => !g)}
             title={ghostMode ? 'Ghost Mode ON (10s self-destruct)' : 'Enable Ghost Mode'}
-            className={`p-2.5 rounded-xl transition cursor-pointer ${
+            className={`p-2.5 rounded-xl transition cursor-pointer disabled:opacity-40 ${
               ghostMode
                 ? 'bg-cyan-500/25 border border-cyan-400/50 text-cyan-300'
                 : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
@@ -773,10 +1142,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
 
           <button
             type="button"
-            disabled={uploading}
+            disabled={uploading || Boolean(editingMsg)}
             onClick={toggleRecording}
             title={recording ? 'Stop & Send Voice Note' : 'Record Voice Note'}
-            className={`p-2.5 rounded-xl transition cursor-pointer ${
+            className={`p-2.5 rounded-xl transition cursor-pointer disabled:opacity-40 ${
               recording
                 ? 'bg-rose-500 text-white animate-pulse'
                 : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
@@ -790,13 +1159,15 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
             value={text}
             onChange={handleTextChange}
             placeholder={
-              recording
-                ? 'Recording voice note...'
-                : ghostMode
-                  ? 'Type a self-destructing Ghost message...'
-                  : stagedImage
-                    ? 'Add a caption...'
-                    : 'Type a message...'
+              editingMsg
+                ? 'Edit your message...'
+                : recording
+                  ? 'Recording voice note...'
+                  : ghostMode
+                    ? 'Type a self-destructing Ghost message...'
+                    : stagedImage
+                      ? 'Add a caption...'
+                      : 'Type a message...'
             }
             disabled={recording}
             className={`flex-1 min-w-0 bg-slate-800/80 border rounded-xl px-4 py-2.5 text-sm placeholder:text-slate-500 focus:outline-none ${
@@ -814,31 +1185,144 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg }) 
         </form>
       </div>
 
-      {showPollModal && (
-        <PollModal
-          onClose={() => setShowPollModal(false)}
-          onCreatePoll={(q, opts) => sendPoll(activeChat.id, user.uid, q, opts)}
-          theme={theme}
-        />
+      {/* Group Settings & Admin Modal */}
+      {showGroupSettings && isGroup && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-white/15 rounded-3xl p-6 shadow-2xl animate-modal-in space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-cyan-400" />
+                <h3 className="font-bold text-base">Group Settings</h3>
+              </div>
+              <button
+                onClick={() => setShowGroupSettings(false)}
+                className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Rename Group */}
+            <form onSubmit={handleRenameGroup} className="flex gap-2">
+              <input
+                type="text"
+                value={editGroupName}
+                onChange={(e) => setEditGroupName(e.target.value)}
+                placeholder="Group name"
+                className="flex-1 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
+              />
+              <button
+                type="submit"
+                disabled={groupAdminBusy}
+                className={`px-3.5 py-2 rounded-xl bg-gradient-to-r ${theme.gradient} text-xs font-semibold text-white cursor-pointer disabled:opacity-50`}
+              >
+                Rename
+              </button>
+            </form>
+
+            {/* Add Member */}
+            <form onSubmit={handleAddMemberToGroup} className="flex gap-2">
+              <input
+                type="text"
+                value={newMemberContact}
+                onChange={(e) => setNewMemberContact(e.target.value)}
+                placeholder="Add member (+91... or email)"
+                className="flex-1 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
+              />
+              <button
+                type="submit"
+                disabled={groupAdminBusy}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </form>
+
+            {groupAdminError && <p className="text-xs text-rose-400">{groupAdminError}</p>}
+
+            {/* Members List */}
+            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Members ({chatData.participants?.length || 0})
+              </p>
+              {(chatData.participants || []).map((uid) => {
+                const member = chatData.participantDetails?.[uid] || {
+                  name: 'User',
+                  phoneNumber: '',
+                  email: '',
+                };
+                const isCreator = uid === chatData.createdBy;
+                return (
+                  <div
+                    key={uid}
+                    className="flex items-center justify-between p-2 rounded-xl bg-slate-800/60 border border-white/5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-white truncate">
+                        {uid === user?.uid ? `${member.name} (You)` : member.name}
+                        {isCreator && (
+                          <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
+                            Admin
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {member.phoneNumber || member.email || 'Guest'}
+                      </p>
+                    </div>
+                    {isGroupAdmin && uid !== user?.uid && (
+                      <button
+                        onClick={() => removeMemberFromGroup(activeChat.id, uid, member.name)}
+                        title="Remove member"
+                        className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={handleLeaveGroup}
+              className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-400 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Leave Group
+            </button>
+          </div>
+        </div>
       )}
 
-      {showDoodleModal && (
-        <DoodleModal
-          onClose={() => setShowDoodleModal(false)}
-          onSendDoodle={handleSendDoodle}
-          theme={theme}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showPollModal && (
+          <PollModal
+            onClose={() => setShowPollModal(false)}
+            onCreatePoll={(q, opts) => sendPoll(activeChat.id, user.uid, q, opts)}
+            theme={theme}
+          />
+        )}
 
-      {showWallpaperModal && (
-        <WallpaperModal
-          title="Chat Background"
-          current={chatData.wallpaper}
-          onSelect={(wp) => updateChatWallpaper(activeChat.id, wp)}
-          onClose={() => setShowWallpaperModal(false)}
-          theme={theme}
-        />
-      )}
+        {showDoodleModal && (
+          <DoodleModal
+            onClose={() => setShowDoodleModal(false)}
+            onSendDoodle={handleSendDoodle}
+            theme={theme}
+          />
+        )}
+
+        {showWallpaperModal && (
+          <WallpaperModal
+            title="Chat Background"
+            current={chatData.wallpaper}
+            onSelect={(wp) => updateChatWallpaper(activeChat.id, wp)}
+            onClose={() => setShowWallpaperModal(false)}
+            theme={theme}
+          />
+        )}
+      </Suspense>
 
       {previewImage && (
         <div
