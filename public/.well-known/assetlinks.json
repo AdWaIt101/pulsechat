@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.pulsechat_hazel.twa",
+        "sha256_cert_fingerprints": ["06:11:8B:F2:30:91:B9:B1:5B:94:13:3B:AA:CF:6C:D2:A3:8A:93:90:6C:83:57:8D:77:EF:32:27:F4:07:6A:D0"]
+      }
+    }]
