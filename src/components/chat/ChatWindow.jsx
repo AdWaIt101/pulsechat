@@ -223,7 +223,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
   const [stagedImage, setStagedImage] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const bottomRef = useRef(null);
+  const feedRef = useRef(null);
   const fileInputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
@@ -279,9 +279,13 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return subscribeToUserPresence(otherUid, setPeerPresence);
   }, [otherUid]);
 
+  // Scroll only the message feed container (never scrollIntoView on the whole viewport)
   useEffect(() => {
-    if (messageLimit === PAGE_SIZE) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messageLimit === PAGE_SIZE && feedRef.current) {
+      feedRef.current.scrollTo({
+        top: feedRef.current.scrollHeight,
+        behavior: 'smooth',
+      });
     }
   }, [messages.length, messageLimit]);
 
@@ -697,7 +701,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       )}
 
       {/* Chat Header */}
-      <header className="safe-top shrink-0 px-3 sm:px-4 pb-2.5 sm:pb-3 bg-slate-900/60 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2 min-w-0">
+      <header className="safe-top relative z-20 shrink-0 px-3 sm:px-4 pb-2.5 sm:pb-3 bg-slate-900/80 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             onClick={onBack}
@@ -920,8 +924,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
       {/* Messages Feed */}
       <div
+        ref={feedRef}
         style={getWallpaperStyle(chatData.wallpaper)}
-        className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-4 space-y-4 w-full ${
+        className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4 w-full ${
           !chatData.wallpaper ? 'chat-bg-pattern' : ''
         }`}
       >
@@ -1138,12 +1143,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             </div>
           </div>
         )}
-
-        <div ref={bottomRef} />
       </div>
 
       {/* Composer */}
-      <div className="safe-bottom shrink-0 px-2.5 sm:p-3 bg-slate-900/60 backdrop-blur-xl border-t border-white/10 w-full max-w-full min-w-0">
+      <div className="safe-bottom relative z-20 shrink-0 px-2.5 sm:p-3 bg-slate-900/80 backdrop-blur-xl border-t border-white/10 w-full max-w-full min-w-0">
         {editingMsg && (
           <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-cyan-400 flex items-center justify-between text-xs min-w-0">
             <div className="min-w-0">
