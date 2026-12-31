@@ -30,6 +30,7 @@ import {
   UserMinus,
   UserPlus,
   LogOut,
+  Wand2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -81,6 +82,31 @@ const playPopSound = () => {
   } catch {
     // Ignore autoplay restriction
   }
+};
+
+// Local fallback recap when running on Vite dev server without Vercel CLI / GEMINI_API_KEY
+const buildLocalRecap = (transcript) => {
+  const speakers = [...new Set(transcript.map((m) => m.sender))];
+  const questions = transcript.filter((m) => m.text.includes('?'));
+  const latest = transcript[transcript.length - 1];
+
+  const bullets = [
+    `${transcript.length} recent messages from ${speakers.slice(0, 3).join(', ')}${
+      speakers.length > 3 ? ` +${speakers.length - 3} more` : ''
+    }.`,
+    questions.length > 0
+      ? `Open question from ${questions[questions.length - 1].sender}: "${questions[
+          questions.length - 1
+        ].text.slice(0, 80)}"`
+      : `Latest update from ${latest.sender}: "${latest.text.slice(0, 80)}"`,
+  ];
+
+  const replies =
+    questions.length > 0
+      ? ['Sounds good to me!', 'Let me check and get back to you', 'Yes, works for me 👍']
+      : ['Got it, thanks!', 'Awesome 🔥', 'Catching up now!'];
+
+  return { bullets, replies, mode: 'local' };
 };
 
 // Safely render clickable URLs inside text bubbles
@@ -177,6 +203,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
   const [showEmojis, setShowEmojis] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  // AI Catch-Me-Up Recap state
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiRecap, setAiRecap] = useState(null); // { bullets, replies, mode }
+
   // In-chat search
   const [showSearch, setShowSearch] = useState(false);
   const [chatSearch, setChatSearch] = useState('');
@@ -198,6 +228,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
   const typingTimeoutRef = useRef(null);
   const prevMsgCountRef = useRef(0);
   const msgRefs = useRef({});
+  const composerInputRef = useRef(null);
 
   const isGroup = activeChat?.type === 'group';
   const otherUid = !isGroup
@@ -213,6 +244,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     setShowSearch(false);
     setChatSearch('');
     setShowGroupSettings(false);
+    setAiRecap(null);
     prevMsgCountRef.current = 0;
   }, [activeChat?.id]);
 
@@ -247,7 +279,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return subscribeToUserPresence(otherUid, setPeerPresence);
   }, [otherUid]);
 
-  // Auto-scroll to bottom on new incoming/sent messages (skip when loading older history)
+  // Auto-scroll to bottom on new incoming/sent messages
   useEffect(() => {
     if (messageLimit === PAGE_SIZE) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -282,7 +314,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return () => window.removeEventListener('focus', onFocus);
   }, [unreadCount]);
 
-  // Escape key shortcut to close modals/search/edit or go back home
+  // Escape key shortcut
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
@@ -291,6 +323,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       else if (showDoodleModal) setShowDoodleModal(false);
       else if (showPollModal) setShowPollModal(false);
       else if (showGroupSettings) setShowGroupSettings(false);
+      else if (aiRecap) setAiRecap(null);
       else if (showSearch) {
         setShowSearch(false);
         setChatSearch('');
@@ -308,6 +341,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     showDoodleModal,
     showPollModal,
     showGroupSettings,
+    aiRecap,
     showSearch,
     editingMsg,
     replyTo,
@@ -397,6 +431,47 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       return `Last seen at ${t}`;
     }
     return contact.phoneNumber || contact.email || 'PulseChat user';
+  };
+
+  // AI Catch-Me-Up Handler
+  const handleCatchMeUp = async () => {
+    const transcript = visibleMessages
+      .filter((m) => !m.isGhost && (m.text || m.type === 'poll'))
+      .slice(-25)
+      .map((m) => ({
+        sender:
+          m.senderId === user?.uid
+            ? 'You'
+            : chatData.participantDetails?.[m.senderId]?.name || 'User',
+        text: m.type === 'poll' ? `Poll: ${m.poll?.question}` : m.text,
+      }));
+
+    if (transcript.length < 2) {
+      setAiRecap({
+        bullets: ['Send at least 2 text messages in this chat to generate an AI recap.'],
+        replies: [],
+        mode: 'local',
+      });
+      return;
+    }
+
+    setAiLoading(true);
+    try {
+      const res = await fetch('/api/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript, chatName: contact.name }),
+      });
+
+      if (!res.ok) throw new Error('Fallback to local recap');
+      const data = await res.json();
+      if (!data.bullets?.length) throw new Error('Empty summary');
+      setAiRecap({ bullets: data.bullets, replies: data.replies || [], mode: 'gemini' });
+    } catch {
+      setAiRecap(buildLocalRecap(transcript));
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const handleTextChange = (e) => {
@@ -665,6 +740,18 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
+            onClick={handleCatchMeUp}
+            disabled={aiLoading}
+            title="AI Catch Me Up & Smart Replies"
+            className={`p-2 rounded-xl transition cursor-pointer disabled:opacity-50 ${
+              aiRecap
+                ? 'bg-indigo-500/25 text-indigo-300'
+                : 'hover:bg-white/10 text-slate-300 hover:text-indigo-300'
+            }`}
+          >
+            {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+          </button>
+          <button
             onClick={() => {
               setShowSearch((s) => !s);
               setChatSearch('');
@@ -722,6 +809,54 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
           )}
         </div>
       </header>
+
+      {/* AI Catch-Me-Up Summary & Smart Replies Banner */}
+      {aiRecap && (
+        <div className="px-4 py-3 bg-slate-900/90 backdrop-blur-xl border-b border-indigo-400/25 space-y-2.5 animate-modal-in">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Catch Me Up</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] font-normal text-slate-300">
+                {aiRecap.mode === 'gemini' ? 'Gemini AI' : 'Local Recap'}
+              </span>
+            </div>
+            <button
+              onClick={() => setAiRecap(null)}
+              className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <ul className="space-y-1 text-xs text-slate-200 list-disc pl-4">
+            {aiRecap.bullets.map((b, i) => (
+              <li key={i}>{b}</li>
+            ))}
+          </ul>
+
+          {aiRecap.replies?.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-1">
+                Quick replies:
+              </span>
+              {aiRecap.replies.map((reply, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => {
+                    setText(reply);
+                    composerInputRef.current?.focus();
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/30 text-[11px] text-indigo-200 transition cursor-pointer"
+                >
+                  {reply}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* In-Chat Search Bar */}
       {showSearch && (
@@ -792,7 +927,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
         style={getWallpaperStyle(chatData.wallpaper)}
         className={`flex-1 overflow-y-auto p-4 space-y-4 ${!chatData.wallpaper ? 'chat-bg-pattern' : ''}`}
       >
-        {/* Pagination: Load Older Messages */}
         {messages.length >= messageLimit && (
           <div className="flex justify-center pb-2">
             <button
@@ -1155,6 +1289,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
           </button>
 
           <input
+            ref={composerInputRef}
             type="text"
             value={text}
             onChange={handleTextChange}
@@ -1202,7 +1337,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
               </button>
             </div>
 
-            {/* Rename Group */}
             <form onSubmit={handleRenameGroup} className="flex gap-2">
               <input
                 type="text"
@@ -1220,7 +1354,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
               </button>
             </form>
 
-            {/* Add Member */}
             <form onSubmit={handleAddMemberToGroup} className="flex gap-2">
               <input
                 type="text"
@@ -1241,7 +1374,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
             {groupAdminError && <p className="text-xs text-rose-400">{groupAdminError}</p>}
 
-            {/* Members List */}
             <div className="space-y-1.5 max-h-48 overflow-y-auto">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 Members ({chatData.participants?.length || 0})

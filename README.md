@@ -1,25 +1,28 @@
-# PulseChat — Real-Time Messaging Web App
+# PulseChat
 
-A modern, full-stack real-time chatting application built with **React (Vite)**, **Tailwind CSS**, and **Firebase**. Designed with a dark glassmorphic UI, dynamic neon themes, and real-time synchronization across devices.
+A real-time, PWA-enabled messaging web application built with **React**, **Vite**, **Tailwind CSS**, **Firebase Firestore**, **WebRTC**, and **Gemini AI**.
 
-## Features
+## Highlights
 
-- **Phone OTP Authentication:** Secure phone-number sign-in powered by Firebase Auth & invisible reCAPTCHA.
-- **1-on-1 & Group Messaging:** Instant real-time messaging via Cloud Firestore listeners.
-- **Media & Voice Notes:** Share images and record/send in-browser voice notes using Firebase Storage and the MediaRecorder API.
-- **Live Presence & Typing Indicators:** Real-time online/last-seen status and animated `typing...` indicators.
-- **Interactive Messages:** Quoted message replies, quick emoji reactions (`❤️`, `😂`, `👍`, `🔥`, `😮`), and live in-chat polls with percentage bars.
-- **Customizable UI:** 4 switchable neon accent themes and an in-app Profile Editor.
+- **Real-Time 1-on-1 & Group Messaging:** Paginated Firestore listeners (`limitToLast`), live typing indicators, online/last-seen presence, real blue read receipts (`lastReadAt`), unread badges, replies, reactions, inline editing, pinning, and in-chat search.
+- **Peer-to-Peer WebRTC Voice & Video Calls:** Direct 1-on-1 audio and video calling using Firestore collections for SDP offer/answer and ICE candidate signaling — no paid media server required.
+- **AI "Catch Me Up" & Smart Replies:** Serverless `/api/summarize` endpoint powered by **Gemini 2.5 Flash** that condenses recent conversations into concise bullet points with one-tap smart reply chips (plus an automatic local recap fallback).
+- **Interactive Media & Privacy:**
+  - **Ghost Messages:** Server-synced 10-second self-destructing messages (`expiresAt`).
+  - **In-Chat Neon Doodle Pad:** HTML5 canvas sketchbook with neon colors and brush sizing.
+  - **24-Hour Moments:** Ephemeral status updates with photo and gradient cards.
+  - **Live Polls & Voice Notes:** Real-time voting and browser MediaRecorder audio clips.
+  - **Custom Backgrounds & Themes:** Per-chat synced wallpapers, custom home screen backgrounds, and 4 neon accent themes.
+- **Spark-Plan Friendly Media Pipeline:** Supports Cloudinary unsigned CDN uploads when configured, with automatic client-side Canvas compression fallback so the entire app runs on Firebase's free Spark tier.
+- **Installable PWA & Resilience:** Native service worker caching, desktop notifications, keyboard shortcuts (`Ctrl+K`, `Esc`), lazy-loaded modals, and a top-level React Error Boundary.
 
-## Tech Stack
+## Architecture
 
-- **Frontend:** React 18, Vite, Tailwind CSS, Lucide Icons
-- **Backend & Database:** Firebase Authentication, Cloud Firestore, Firebase Storage
-- **Deployment:** Vercel
-
-## Local Setup
-
-1. **Clone the repository:**
-   ```bash
-   git clone [https://github.com/AdWaIt101/pulsechat.git](https://github.com/AdWaIt101/pulsechat.git)
-   cd pulsechat
+```text
+React + Tailwind UI (Vite + PWA Service Worker)
+   │
+   ├── Firebase Auth (Google / Guest Anonymous / Phone OTP)
+   ├── Cloud Firestore (Chats, Paginated Messages, Presence, Moments, WebRTC Signaling)
+   ├── WebRTC RTCPeerConnection (P2P Audio/Video via Google STUN)
+   ├── Media Pipeline (Cloudinary CDN → Canvas Compression Fallback)
+   └── Vercel Serverless (/api/summarize) ──▶ Gemini 2.5 Flash API
