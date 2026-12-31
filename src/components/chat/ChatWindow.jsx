@@ -31,6 +31,7 @@ import {
   UserPlus,
   LogOut,
   Wand2,
+  Plus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -172,7 +173,7 @@ function GhostContent({ msg, onReveal, onExpire, onPreviewImage }) {
           src={msg.mediaUrl}
           alt="Ghost media"
           onClick={() => onPreviewImage(msg.mediaUrl)}
-          className="rounded-xl max-h-64 object-cover cursor-zoom-in"
+          className="rounded-xl max-h-64 max-w-full object-cover cursor-zoom-in"
         />
       )}
       {msg.text && (
@@ -201,11 +202,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
   const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [showEmojis, setShowEmojis] = useState(false);
+  const [showMobileTools, setShowMobileTools] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   // AI Catch-Me-Up Recap state
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiRecap, setAiRecap] = useState(null); // { bullets, replies, mode }
+  const [aiRecap, setAiRecap] = useState(null);
 
   // In-chat search
   const [showSearch, setShowSearch] = useState(false);
@@ -235,7 +237,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     ? activeChat?.participants?.find((uid) => uid !== user?.uid)
     : null;
 
-  // Reset per-chat state when switching conversations
   useEffect(() => {
     setMessageLimit(PAGE_SIZE);
     setReplyTo(null);
@@ -244,11 +245,11 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     setShowSearch(false);
     setChatSearch('');
     setShowGroupSettings(false);
+    setShowMobileTools(false);
     setAiRecap(null);
     prevMsgCountRef.current = 0;
   }, [activeChat?.id]);
 
-  // Subscribe to paginated messages + live chat metadata
   useEffect(() => {
     if (!activeChat?.id) return;
     const unsubMsgs = subscribeToMessages(activeChat.id, messageLimit, setMessages);
@@ -260,7 +261,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     };
   }, [activeChat?.id, messageLimit, user?.uid]);
 
-  // Mark chat read when opened or when new messages arrive while visible
   useEffect(() => {
     if (!activeChat?.id || !user?.uid) return;
     if (!document.hidden) {
@@ -279,14 +279,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return subscribeToUserPresence(otherUid, setPeerPresence);
   }, [otherUid]);
 
-  // Auto-scroll to bottom on new incoming/sent messages
   useEffect(() => {
     if (messageLimit === PAGE_SIZE) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages.length, messageLimit]);
 
-  // Sound + Unread Tab Badge + Native Browser Notification
   useEffect(() => {
     if (messages.length > prevMsgCountRef.current && prevMsgCountRef.current > 0) {
       const latest = messages[messages.length - 1];
@@ -314,7 +312,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return () => window.removeEventListener('focus', onFocus);
   }, [unreadCount]);
 
-  // Escape key shortcut
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
@@ -433,7 +430,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     return contact.phoneNumber || contact.email || 'PulseChat user';
   };
 
-  // AI Catch-Me-Up Handler
   const handleCatchMeUp = async () => {
     const transcript = visibleMessages
       .filter((m) => !m.isGhost && (m.text || m.type === 'poll'))
@@ -526,6 +522,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     setText('');
     setReplyTo(null);
     setShowEmojis(false);
+    setShowMobileTools(false);
     setStagedImage(null);
     clearTimeout(typingTimeoutRef.current);
     setTypingStatus(activeChat.id, user.uid, false);
@@ -614,7 +611,6 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
     }
   };
 
-  // Group Admin Handlers
   const openGroupSettings = () => {
     setEditGroupName(chatData.groupName || '');
     setNewMemberContact('');
@@ -689,7 +685,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       }}
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
-      className="flex-1 flex flex-col h-full relative"
+      className="flex-1 flex flex-col h-dvh w-full max-w-full min-w-0 overflow-hidden relative"
     >
       {/* Drag-and-Drop Overlay */}
       {isDragging && (
@@ -701,18 +697,18 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       )}
 
       {/* Chat Header */}
-      <header className="px-4 py-3 bg-slate-900/60 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="safe-top shrink-0 px-3 sm:px-4 pb-2.5 sm:pb-3 bg-slate-900/60 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             onClick={onBack}
             title="Back to Home (Esc)"
-            className="p-2 -ml-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer shrink-0"
+            className="p-2 -ml-1 sm:-ml-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="relative shrink-0">
             <div
-              className={`w-10 h-10 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white overflow-hidden`}
+              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center font-bold text-white overflow-hidden`}
             >
               {isGroup ? (
                 <Users className="w-5 h-5" />
@@ -812,7 +808,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
       {/* AI Catch-Me-Up Summary & Smart Replies Banner */}
       {aiRecap && (
-        <div className="px-4 py-3 bg-slate-900/90 backdrop-blur-xl border-b border-indigo-400/25 space-y-2.5 animate-modal-in">
+        <div className="shrink-0 px-3 sm:px-4 py-3 bg-slate-900/90 backdrop-blur-xl border-b border-indigo-400/25 space-y-2.5 animate-modal-in">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
               <Sparkles className="w-3.5 h-3.5" />
@@ -860,7 +856,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
       {/* In-Chat Search Bar */}
       {showSearch && (
-        <div className="px-4 py-2 bg-slate-900/85 border-b border-white/10 flex items-center gap-2">
+        <div className="shrink-0 px-3 sm:px-4 py-2 bg-slate-900/85 border-b border-white/10 flex items-center gap-2 min-w-0">
           <Search className="w-4 h-4 text-slate-400 shrink-0" />
           <input
             type="text"
@@ -868,10 +864,10 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             value={chatSearch}
             onChange={(e) => setChatSearch(e.target.value)}
             placeholder="Search messages in this chat..."
-            className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
           />
           {searchQuery && (
-            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 shrink-0">
               <span>{matchedIds.length} found</span>
               {matchedIds.length > 0 && (
                 <button
@@ -893,7 +889,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
               setShowSearch(false);
               setChatSearch('');
             }}
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            className="p-1 text-slate-400 hover:text-white cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -902,14 +898,14 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
       {/* Pinned Message Banner */}
       {chatData.pinnedMessage && (
-        <div className="px-4 py-2 bg-slate-900/80 border-b border-white/10 flex items-center justify-between gap-3 text-xs">
+        <div className="shrink-0 px-3 sm:px-4 py-2 bg-slate-900/80 border-b border-white/10 flex items-center justify-between gap-3 text-xs min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <div className="min-w-0">
+            <div className="min-w-0 truncate">
               <span className="font-semibold text-amber-300 mr-1.5">
                 {chatData.pinnedMessage.senderName}:
               </span>
-              <span className="text-slate-300 truncate">{chatData.pinnedMessage.text}</span>
+              <span className="text-slate-300">{chatData.pinnedMessage.text}</span>
             </div>
           </div>
           <button
@@ -925,7 +921,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       {/* Messages Feed */}
       <div
         style={getWallpaperStyle(chatData.wallpaper)}
-        className={`flex-1 overflow-y-auto p-4 space-y-4 ${!chatData.wallpaper ? 'chat-bg-pattern' : ''}`}
+        className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-4 space-y-4 w-full ${
+          !chatData.wallpaper ? 'chat-bg-pattern' : ''
+        }`}
       >
         {messages.length >= messageLimit && (
           <div className="flex justify-center pb-2">
@@ -953,15 +951,17 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
               ref={(el) => {
                 msgRefs.current[msg.id] = el;
               }}
-              className={`group flex flex-col animate-msg-in ${isMe ? 'items-end' : 'items-start'}`}
+              className={`group flex flex-col w-full min-w-0 animate-msg-in ${
+                isMe ? 'items-end' : 'items-start'
+              }`}
             >
               {/* Hover Action Bar */}
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 mb-1 bg-slate-900/90 border border-white/10 rounded-full px-2 py-0.5 shadow-lg">
+              <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 mb-1 bg-slate-900/90 border border-white/10 rounded-full px-2 py-0.5 shadow-lg max-w-full overflow-x-auto">
                 {QUICK_REACTIONS.map((emoji) => (
                   <button
                     key={emoji}
                     onClick={() => toggleReaction(activeChat.id, msg.id, user.uid, emoji, myReaction)}
-                    className={`text-sm hover:scale-125 transition px-0.5 cursor-pointer ${
+                    className={`text-sm hover:scale-125 transition px-0.5 cursor-pointer shrink-0 ${
                       myReaction === emoji ? 'scale-125' : ''
                     }`}
                   >
@@ -979,7 +979,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                     })
                   }
                   title="Reply"
-                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer shrink-0"
                 >
                   <Reply className="w-3.5 h-3.5" />
                 </button>
@@ -991,7 +991,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                       setText(msg.text || '');
                     }}
                     title="Edit message"
-                    className="p-1 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                    className="p-1 text-slate-400 hover:text-cyan-300 cursor-pointer shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
@@ -1000,7 +1000,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                   <button
                     onClick={() => pinMessage(activeChat.id, msg, isMe ? 'You' : senderName)}
                     title="Pin message"
-                    className="p-1 text-slate-400 hover:text-amber-400 cursor-pointer"
+                    className="p-1 text-slate-400 hover:text-amber-400 cursor-pointer shrink-0"
                   >
                     <Pin className="w-3.5 h-3.5" />
                   </button>
@@ -1009,7 +1009,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                   <button
                     onClick={() => deleteMessage(activeChat.id, msg.id)}
                     title="Delete message"
-                    className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                    className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -1018,7 +1018,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
 
               {/* Message Bubble */}
               <div
-                className={`relative max-w-[75%] md:max-w-[65%] rounded-2xl px-4 py-2.5 shadow-md transition ${
+                className={`relative max-w-[82%] sm:max-w-[75%] md:max-w-[65%] min-w-0 rounded-2xl px-3.5 sm:px-4 py-2.5 shadow-md transition ${
                   isSearchMatch ? 'ring-2 ring-amber-400' : ''
                 } ${
                   msg.isGhost
@@ -1029,12 +1029,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                 }`}
               >
                 {isGroup && !isMe && (
-                  <p className="text-[11px] font-semibold text-cyan-300 mb-1">{senderName}</p>
+                  <p className="text-[11px] font-semibold text-cyan-300 mb-1 truncate">{senderName}</p>
                 )}
 
                 {msg.replyTo && (
-                  <div className="mb-2 px-2.5 py-1.5 rounded-xl bg-black/25 border-l-2 border-white/60 text-xs">
-                    <p className="font-semibold opacity-90">{msg.replyTo.senderName}</p>
+                  <div className="mb-2 px-2.5 py-1.5 rounded-xl bg-black/25 border-l-2 border-white/60 text-xs min-w-0">
+                    <p className="font-semibold opacity-90 truncate">{msg.replyTo.senderName}</p>
                     <p className="opacity-75 truncate">{msg.replyTo.text}</p>
                   </div>
                 )}
@@ -1053,12 +1053,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                         src={msg.mediaUrl}
                         alt={msg.type === 'doodle' ? 'Doodle' : 'Shared media'}
                         onClick={() => setPreviewImage(msg.mediaUrl)}
-                        className="rounded-xl max-h-64 object-cover mb-1.5 cursor-zoom-in"
+                        className="rounded-xl max-h-64 max-w-full object-cover mb-1.5 cursor-zoom-in"
                       />
                     )}
 
                     {msg.type === 'audio' && msg.mediaUrl && (
-                      <audio controls src={msg.mediaUrl} className="max-w-full h-9 my-1" />
+                      <audio controls src={msg.mediaUrl} className="w-full max-w-full h-9 my-1" />
                     )}
 
                     {msg.type === 'poll' && msg.poll && (() => {
@@ -1066,8 +1066,8 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                       const totalVotes = Object.keys(votes).length;
                       const myVote = votes[user?.uid];
                       return (
-                        <div className="min-w-[220px] space-y-2 my-1">
-                          <p className="font-semibold text-sm">📊 {msg.poll.question}</p>
+                        <div className="w-full max-w-[260px] space-y-2 my-1">
+                          <p className="font-semibold text-sm break-words">📊 {msg.poll.question}</p>
                           {msg.poll.options.map((opt) => {
                             const count = Object.values(votes).filter((v) => v === opt.id).length;
                             const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
@@ -1081,9 +1081,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                                 }`}
                               >
                                 <div className="absolute inset-y-0 left-0 bg-white/15" style={{ width: `${pct}%` }} />
-                                <div className="relative flex justify-between text-xs font-medium">
-                                  <span>{opt.text}</span>
-                                  <span>{pct}% ({count})</span>
+                                <div className="relative flex justify-between gap-2 text-xs font-medium">
+                                  <span className="truncate">{opt.text}</span>
+                                  <span className="shrink-0">{pct}% ({count})</span>
                                 </div>
                               </button>
                             );
@@ -1143,9 +1143,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
       </div>
 
       {/* Composer */}
-      <div className="p-3 bg-slate-900/60 backdrop-blur-xl border-t border-white/10">
+      <div className="safe-bottom shrink-0 px-2.5 sm:p-3 bg-slate-900/60 backdrop-blur-xl border-t border-white/10 w-full max-w-full min-w-0">
         {editingMsg && (
-          <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-cyan-400 flex items-center justify-between text-xs">
+          <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-cyan-400 flex items-center justify-between text-xs min-w-0">
             <div className="min-w-0">
               <p className="font-semibold text-cyan-300">Editing message</p>
               <p className="text-slate-400 truncate">{editingMsg.text}</p>
@@ -1155,7 +1155,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                 setEditingMsg(null);
                 setText('');
               }}
-              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              className="p-1 text-slate-400 hover:text-white cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1163,23 +1163,23 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
         )}
 
         {replyTo && (
-          <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-indigo-400 flex items-center justify-between text-xs">
+          <div className="max-w-4xl mx-auto mb-2 px-3 py-2 rounded-xl bg-slate-800/90 border-l-4 border-indigo-400 flex items-center justify-between text-xs min-w-0">
             <div className="min-w-0">
               <p className="font-semibold text-indigo-300">Replying to {replyTo.senderName}</p>
               <p className="text-slate-400 truncate">{replyTo.text}</p>
             </div>
-            <button onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+            <button onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer shrink-0">
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
         {stagedImage && (
-          <div className="max-w-4xl mx-auto mb-2 p-2 rounded-2xl bg-slate-800/90 border border-white/10 flex items-center gap-3 animate-modal-in">
+          <div className="max-w-4xl mx-auto mb-2 p-2 rounded-2xl bg-slate-800/90 border border-white/10 flex items-center gap-3 animate-modal-in min-w-0">
             <img
               src={stagedImage.previewUrl}
               alt="Staged preview"
-              className="w-16 h-16 rounded-xl object-cover border border-white/10"
+              className="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0"
             />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-medium text-white truncate">{stagedImage.file.name}</p>
@@ -1188,9 +1188,62 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             <button
               type="button"
               onClick={() => setStagedImage(null)}
-              className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Secondary Tools Drawer */}
+        {showMobileTools && (
+          <div className="sm:hidden max-w-4xl mx-auto mb-2 p-2 rounded-2xl bg-slate-800/95 border border-white/10 flex items-center justify-around gap-1.5 animate-modal-in">
+            <button
+              type="button"
+              disabled={uploading || Boolean(editingMsg)}
+              onClick={() => {
+                setShowMobileTools(false);
+                fileInputRef.current?.click();
+              }}
+              className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/10 text-slate-200 text-[11px] cursor-pointer disabled:opacity-40"
+            >
+              <ImageIcon className="w-4 h-4 text-cyan-300" />
+              <span>Photo</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(editingMsg)}
+              onClick={() => {
+                setShowMobileTools(false);
+                setShowDoodleModal(true);
+              }}
+              className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/10 text-slate-200 text-[11px] cursor-pointer disabled:opacity-40"
+            >
+              <PenTool className="w-4 h-4 text-fuchsia-300" />
+              <span>Doodle</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(editingMsg)}
+              onClick={() => {
+                setShowMobileTools(false);
+                setShowPollModal(true);
+              }}
+              className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/10 text-slate-200 text-[11px] cursor-pointer disabled:opacity-40"
+            >
+              <BarChart2 className="w-4 h-4 text-amber-300" />
+              <span>Poll</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileTools(false);
+                setShowEmojis((s) => !s);
+              }}
+              className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/10 text-slate-200 text-[11px] cursor-pointer"
+            >
+              <Smile className="w-4 h-4 text-emerald-300" />
+              <span>Emoji</span>
             </button>
           </div>
         )}
@@ -1210,7 +1263,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
           </div>
         )}
 
-        <form onSubmit={handleSend} className="flex items-center gap-1.5 sm:gap-2 max-w-4xl mx-auto">
+        <form onSubmit={handleSend} className="flex items-center gap-1.5 sm:gap-2 max-w-4xl mx-auto min-w-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -1219,14 +1272,30 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             className="hidden"
           />
 
+          {/* Mobile '+' toggle for secondary tools */}
+          <button
+            type="button"
+            disabled={Boolean(editingMsg)}
+            onClick={() => setShowMobileTools((v) => !v)}
+            title="More tools"
+            className={`sm:hidden p-2 rounded-xl transition cursor-pointer shrink-0 disabled:opacity-40 ${
+              showMobileTools
+                ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/40'
+                : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
+            }`}
+          >
+            {showMobileTools ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+          </button>
+
+          {/* Desktop / tablet inline tool buttons */}
           <button
             type="button"
             disabled={uploading || Boolean(editingMsg)}
             onClick={() => fileInputRef.current?.click()}
             title="Attach Image"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
+            className="hidden sm:inline-flex p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer shrink-0 disabled:opacity-40"
           >
-            {uploading ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" /> : <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
+            {uploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ImageIcon className="w-5 h-5" />}
           </button>
 
           <button
@@ -1234,9 +1303,9 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             disabled={Boolean(editingMsg)}
             onClick={() => setShowDoodleModal(true)}
             title="Draw Neon Doodle"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
+            className="hidden sm:inline-flex p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer shrink-0 disabled:opacity-40"
           >
-            <PenTool className="w-4 h-4 sm:w-5 sm:h-5" />
+            <PenTool className="w-5 h-5" />
           </button>
 
           <button
@@ -1244,20 +1313,20 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             disabled={Boolean(editingMsg)}
             onClick={() => setShowPollModal(true)}
             title="Create Poll"
-            className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer disabled:opacity-40"
+            className="hidden sm:inline-flex p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer shrink-0 disabled:opacity-40"
           >
-            <BarChart2 className="w-4 h-4 sm:w-5 sm:h-5" />
+            <BarChart2 className="w-5 h-5" />
           </button>
 
           <button
             type="button"
             onClick={() => setShowEmojis((s) => !s)}
             title="Insert Emoji"
-            className={`p-2.5 rounded-xl transition cursor-pointer ${
+            className={`hidden sm:inline-flex p-2.5 rounded-xl transition cursor-pointer shrink-0 ${
               showEmojis ? 'bg-white/15 text-white' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
             }`}
           >
-            <Smile className="w-4 h-4 sm:w-5 sm:h-5" />
+            <Smile className="w-5 h-5" />
           </button>
 
           <button
@@ -1265,7 +1334,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             disabled={Boolean(editingMsg)}
             onClick={() => setGhostMode((g) => !g)}
             title={ghostMode ? 'Ghost Mode ON (10s self-destruct)' : 'Enable Ghost Mode'}
-            className={`p-2.5 rounded-xl transition cursor-pointer disabled:opacity-40 ${
+            className={`p-2 sm:p-2.5 rounded-xl transition cursor-pointer shrink-0 disabled:opacity-40 ${
               ghostMode
                 ? 'bg-cyan-500/25 border border-cyan-400/50 text-cyan-300'
                 : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
@@ -1279,7 +1348,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
             disabled={uploading || Boolean(editingMsg)}
             onClick={toggleRecording}
             title={recording ? 'Stop & Send Voice Note' : 'Record Voice Note'}
-            className={`p-2.5 rounded-xl transition cursor-pointer disabled:opacity-40 ${
+            className={`p-2 sm:p-2.5 rounded-xl transition cursor-pointer shrink-0 disabled:opacity-40 ${
               recording
                 ? 'bg-rose-500 text-white animate-pulse'
                 : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
@@ -1299,13 +1368,13 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                 : recording
                   ? 'Recording voice note...'
                   : ghostMode
-                    ? 'Type a self-destructing Ghost message...'
+                    ? 'Type a Ghost message...'
                     : stagedImage
                       ? 'Add a caption...'
                       : 'Type a message...'
             }
             disabled={recording}
-            className={`flex-1 min-w-0 bg-slate-800/80 border rounded-xl px-4 py-2.5 text-sm placeholder:text-slate-500 focus:outline-none ${
+            className={`flex-1 min-w-0 bg-slate-800/80 border rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 text-sm placeholder:text-slate-500 focus:outline-none ${
               ghostMode ? 'border-cyan-400/50 focus:border-cyan-400' : 'border-white/10 focus:border-white/25'
             }`}
           />
@@ -1313,9 +1382,13 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
           <button
             type="submit"
             disabled={(!text.trim() && !stagedImage) || recording || uploading}
-            className={`p-2.5 rounded-xl bg-gradient-to-r ${theme.gradient} text-white transition-all duration-150 hover:scale-105 active:scale-90 cursor-pointer disabled:opacity-40`}
+            className={`p-2 sm:p-2.5 rounded-xl bg-gradient-to-r ${theme.gradient} text-white transition-all duration-150 hover:scale-105 active:scale-90 cursor-pointer shrink-0 disabled:opacity-40`}
           >
-            <Send className="w-4 h-4 sm:w-5 sm:h-5" />
+            {uploading ? (
+              <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4 sm:w-5 sm:h-5" />
+            )}
           </button>
         </form>
       </div>
@@ -1343,12 +1416,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                 value={editGroupName}
                 onChange={(e) => setEditGroupName(e.target.value)}
                 placeholder="Group name"
-                className="flex-1 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
+                className="flex-1 min-w-0 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
               />
               <button
                 type="submit"
                 disabled={groupAdminBusy}
-                className={`px-3.5 py-2 rounded-xl bg-gradient-to-r ${theme.gradient} text-xs font-semibold text-white cursor-pointer disabled:opacity-50`}
+                className={`px-3.5 py-2 rounded-xl bg-gradient-to-r ${theme.gradient} text-xs font-semibold text-white cursor-pointer shrink-0 disabled:opacity-50`}
               >
                 Rename
               </button>
@@ -1360,12 +1433,12 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                 value={newMemberContact}
                 onChange={(e) => setNewMemberContact(e.target.value)}
                 placeholder="Add member (+91... or email)"
-                className="flex-1 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
+                className="flex-1 min-w-0 bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-white/30"
               />
               <button
                 type="submit"
                 disabled={groupAdminBusy}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-white inline-flex items-center gap-1 cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 Add
@@ -1407,7 +1480,7 @@ export default function ChatWindow({ activeChat, onBack, theme, onOpenHomeBg, on
                       <button
                         onClick={() => removeMemberFromGroup(activeChat.id, uid, member.name)}
                         title="Remove member"
-                        className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
+                        className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
                       >
                         <UserMinus className="w-3.5 h-3.5" />
                       </button>
